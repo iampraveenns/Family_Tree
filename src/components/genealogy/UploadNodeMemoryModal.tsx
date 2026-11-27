@@ -143,24 +143,25 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
       }
     }
 
-    // Check duplicate media checksum if familyId is valid
-    if (familyId) {
-      try {
-        setIsCheckingDuplicate(true);
-        const arrayBuffer = await file.arrayBuffer();
-        const hashBuffer = await crypto.subtle.digest('SHA-256', arrayBuffer);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        const hex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+    // Fast-path duplicate check: only hash lightweight files under 5MB in the background
+    // (Large files and videos are fast-checked on the backend without freezing the UI)
+    if (familyId && file.size < 5 * 1024 * 1024) {
+      setTimeout(async () => {
+        try {
+          const slice = file.slice(0, 512 * 1024);
+          const arrayBuffer = await slice.arrayBuffer();
+          const hashBuffer = await crypto.subtle.digest('SHA-256', arrayBuffer);
+          const hashArray = Array.from(new Uint8Array(hashBuffer));
+          const hex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 
-        const res = await checkDuplicateMedia(familyId, hex);
-        if (res.isDuplicate) {
-          setDuplicateWarning(res);
+          const res = await checkDuplicateMedia(familyId, hex);
+          if (res.isDuplicate) {
+            setDuplicateWarning(res);
+          }
+        } catch {
+          // Graceful fallback
         }
-      } catch (err) {
-        console.warn('Duplicate checksum check failed, proceeding:', err);
-      } finally {
-        setIsCheckingDuplicate(false);
-      }
+      }, 0);
     }
   };
 
@@ -290,13 +291,11 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
 
       if (result) {
         showToastSuccess(`Memory "${title.trim()}" successfully saved! Visible now in the Memories sidebar.`);
-        // Refresh memory store and stats so it immediately appears
-        await Promise.all([
-          fetchMemories(familyId),
-          fetchStats(familyId),
-        ]);
         onSuccess?.();
         onClose();
+        // Refresh memory store and stats in the background without blocking modal close
+        fetchMemories(familyId);
+        fetchStats(familyId);
       } else {
         setFormError(useMemoryStore.getState().error || 'Failed to save memory. Please check details and try again.');
       }
@@ -507,7 +506,7 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
                   </button>
                 </p>
                 <p className="text-[10px] text-[#64748B] mt-0.5">
-                  Supports photos, videos, and audios (JPEG, PNG, WebP, GIF, MP4, WebM, MOV, MP3, WAV up to 50MB)
+                  Supports photos, videos, and audios (auto-compressed in background)
                 </p>
               </div>
             )}

@@ -18,7 +18,7 @@ const envSchema = z.object({
   STORAGE_REGION: z.string().optional(),
   STORAGE_ACCESS_KEY: z.string().optional(),
   STORAGE_SECRET_KEY: z.string().optional(),
-  MAX_FILE_SIZE_BYTES: z.coerce.number().default(52428800), // 50MB default limit
+  MAX_FILE_SIZE_BYTES: z.coerce.number().default(1073741824), // 1GB limit allowing large files for automatic compression
   STORAGE_SIGNED_URL_EXPIRES_SECONDS: z.coerce.number().default(3600), // 1 hour access token
 });
 

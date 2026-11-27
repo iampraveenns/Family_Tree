@@ -23,7 +23,7 @@ const ALLOWED_MIME_TYPES = new Set([
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: config.MAX_FILE_SIZE_BYTES || 52428800,
+    fileSize: config.MAX_FILE_SIZE_BYTES || 1073741824, // Up to 1GB for seamless automatic compression
   },
   fileFilter: (_req, file, cb) => {
     if (ALLOWED_MIME_TYPES.has(file.mimetype.toLowerCase())) {

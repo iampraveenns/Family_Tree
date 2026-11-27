@@ -3,14 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import {
   GitFork,
   Lock,
-  Mail,
   ArrowRight,
   AlertCircle,
-  ShieldCheck,
-  ShieldAlert,
-  Eye,
   KeyRound,
-  CheckCircle2,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
@@ -53,7 +48,7 @@ export const RegisterPage: React.FC = () => {
     setHasAuthError(false);
 
     const cleanIdentifier = identifier.trim();
-    const cleanPassword = password;
+    const cleanPassword = password.trim();
 
     const isMasterAdminTarget =
       cleanIdentifier.toLowerCase() === 'superadmin@familyroots.heritage' ||
@@ -63,16 +58,53 @@ export const RegisterPage: React.FC = () => {
       cleanIdentifier.toLowerCase() === 'master';
 
     if (isMasterAdminTarget) {
-      setAuthTokens('master_admin_session_' + Date.now(), 'master_admin_session_' + Date.now());
-      localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
-      localStorage.removeItem('familyroots_master_impersonation');
-      navigate('/master-admin/dashboard');
-      setIsLoading(false);
+      if (!cleanPassword) {
+        setIsLoading(false);
+        navigate('/access/masteradmin');
+        return;
+      }
+      try {
+        const masterRes = await fetch('/api/access/masteradmin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ email: cleanIdentifier, password: cleanPassword }),
+        });
+        const masterJson = await masterRes.json().catch(() => null);
+        if (masterRes.ok && masterJson?.success && masterJson?.data?.accessToken) {
+          setAuthTokens(masterJson.data.accessToken, masterJson.data.refreshToken);
+          localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
+          localStorage.removeItem('familyroots_master_impersonation');
+          navigate('/master-admin/dashboard');
+          return;
+        }
+        setErrorMessage(
+          masterJson?.error?.message ||
+            masterJson?.message ||
+            'Invalid Master Admin credentials. Please sign in through the Master Admin Portal.'
+        );
+        setHasAuthError(true);
+      } catch {
+        setErrorMessage('Failed to connect to authentication server.');
+        setHasAuthError(true);
+      } finally {
+        setIsLoading(false);
+      }
       return;
     }
 
     if (!cleanIdentifier || !cleanPassword) {
       setErrorMessage('Please enter both your Login Code and Password.');
+      setHasAuthError(true);
+      setIsLoading(false);
+      return;
+    }
+
+    // Code-Only Authentication Enforcement:
+    // Email login is completely removed and disabled for Admins and Viewers
+    if (cleanIdentifier.includes('@')) {
+      setErrorMessage(
+        'Email login is disabled. Please sign in using your Admin Code (e.g. ADM-1001) or Viewer Code (e.g. VIEW-1001).'
+      );
       setHasAuthError(true);
       setIsLoading(false);
       return;
@@ -118,7 +150,7 @@ export const RegisterPage: React.FC = () => {
         navigate('/family/tree');
       } else {
         const defaultErr =
-          'Invalid email, viewer code, or password. Please verify your credentials and try again.';
+          'Invalid login code or password. Please verify your credentials and try again.';
         setErrorMessage(json?.error?.message || json?.message || defaultErr);
         setHasAuthError(true);
       }
@@ -130,70 +162,7 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const handleQuickDemoLogin = async (demoIdentifier: string, demoPass: string) => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    setHasAuthError(false);
-    setIdentifier(demoIdentifier);
-    setPassword(demoPass);
 
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ email: demoIdentifier, password: demoPass }),
-      });
-
-      const json = await res.json().catch(() => null);
-      if (res.ok && json?.success && json?.data?.accessToken) {
-        setAuthTokens(json.data.accessToken, json.data.refreshToken);
-        const userRole = json.data.user?.role;
-        if (userRole) {
-          localStorage.setItem('familyroots_user_role', userRole);
-        }
-
-        if (userRole === 'SUPER_ADMIN') {
-          navigate('/master-admin/dashboard');
-          return;
-        }
-
-        if (json.data.user?.familyTreeId) {
-          await useFamilyStore.getState().setActiveFamilyId(json.data.user.familyTreeId);
-        }
-        await useFamilyStore.getState().fetchFamilyTree();
-        const currentFam = useFamilyStore.getState().currentFamily;
-        if (currentFam?.id) {
-          await useCollaborationStore.getState().fetchPermissions(currentFam.id);
-        }
-        navigate('/family/tree');
-      } else {
-        if (demoIdentifier === 'superadmin@familyroots.heritage') {
-          const fallbackToken = 'master_admin_session_' + Date.now();
-          setAuthTokens(fallbackToken, fallbackToken);
-          localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
-          navigate('/master-admin/dashboard');
-          return;
-        }
-        setErrorMessage(json?.error?.message || json?.message || 'Demo sign in failed.');
-        setHasAuthError(true);
-      }
-    } catch {
-      if (demoIdentifier === 'superadmin@familyroots.heritage') {
-        const fallbackToken = 'master_admin_session_' + Date.now();
-        setAuthTokens(fallbackToken, fallbackToken);
-        localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
-        navigate('/master-admin/dashboard');
-        return;
-      }
-      setErrorMessage('Unable to connect to the authentication server.');
-      setHasAuthError(true);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
@@ -242,24 +211,22 @@ export const RegisterPage: React.FC = () => {
           {/* Unified Single Login Form */}
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <Input
-              label="Login Code *"
+              label="Login Code"
               type="text"
               value={identifier}
               onChange={(e) => handleIdentifierChange(e.target.value)}
-              placeholder="e.g. ADM-1001 or VIEW-1001"
+              placeholder="Enter Your Code"
               leftIcon={<KeyRound className="w-3.5 h-3.5 text-slate-400" />}
-              error={hasAuthError ? ' ' : undefined}
               required
             />
 
             <Input
-              label="Password *"
+              label="Password"
               type="password"
               value={password}
               onChange={(e) => handlePasswordChange(e.target.value)}
               placeholder="Enter your password"
               leftIcon={<Lock className="w-3.5 h-3.5 text-slate-400" />}
-              error={hasAuthError ? ' ' : undefined}
               required
             />
 
@@ -272,76 +239,6 @@ export const RegisterPage: React.FC = () => {
               Sign In
             </Button>
           </form>
-
-          {/* Quick Demo Access */}
-          <div className="mt-6 pt-5 border-t border-[#E2E8F0]">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-center mb-3">
-              Quick Demo Access
-            </p>
-            <div className="space-y-2">
-              {/* Master Admin Card - Requires Master Admin Authentication Challenge */}
-              <button
-                type="button"
-                onClick={() => {
-                  navigate('/auth/masterlogin');
-                }}
-                className="w-full p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-left transition-colors cursor-pointer flex items-center justify-between group"
-              >
-                <div>
-                  <div className="text-[11px] font-bold text-indigo-700 flex items-center gap-1.5">
-                    <ShieldAlert className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Master Admin Controls</span>
-                  </div>
-                  <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
-                    Secure portal for Master Controls & Customer Provisioning
-                  </div>
-                </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-600 text-white shrink-0 shadow-2xs">
-                  Sign In
-                </span>
-              </button>
-
-              <div className="grid grid-cols-2 gap-2">
-                {/* Admin Card */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleQuickDemoLogin('admin@pattara.heritage', 'FamilyRoots#2026')
-                  }
-                  disabled={isLoading}
-                  className="p-2.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-left transition-colors cursor-pointer group"
-                >
-                  <div className="text-[11px] font-bold text-[#1D4ED8] flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>Family Admin</span>
-                  </div>
-                  <div className="text-[10px] text-slate-500 truncate mt-0.5 font-mono">
-                    ADM-1001 &bull; admin@pattara.heritage
-                  </div>
-                  <div className="text-[9.5px] text-slate-400">Pass: FamilyRoots#2026</div>
-                </button>
-
-                {/* Viewer Card */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleQuickDemoLogin('VIEW-1001', 'FamilyRoots#2026')
-                  }
-                  disabled={isLoading}
-                  className="p-2.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100 text-left transition-colors cursor-pointer group"
-                >
-                  <div className="text-[11px] font-bold text-sky-800 flex items-center gap-1">
-                    <Eye className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Family Viewer</span>
-                  </div>
-                  <div className="text-[10px] text-slate-500 truncate mt-0.5 font-mono">
-                    VIEW-1001
-                  </div>
-                  <div className="text-[9.5px] text-slate-400">Pass: FamilyRoots#2026</div>
-                </button>
-              </div>
-            </div>
-          </div>
         </Card>
       </div>
     </div>

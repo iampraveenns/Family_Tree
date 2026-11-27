@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 export interface MemberAvatarProps {
   src?: string;
@@ -153,6 +153,10 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
     member?.avatar;
 
   const effectiveSrc = typeof rawSrc === 'string' && rawSrc.trim().length > 0 ? rawSrc.trim() : null;
+
+  useEffect(() => {
+    setHasError(false);
+  }, [effectiveSrc]);
 
   const effectiveName =
     name ||

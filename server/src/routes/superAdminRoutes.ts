@@ -13,6 +13,10 @@ router.post('/customers', requireAuthentication, (req, res, next) => {
   superAdminController.createCustomer(req, res, next);
 });
 
+router.put('/customers/:customerId', requireAuthentication, (req, res, next) => {
+  superAdminController.updateCustomer(req, res, next);
+});
+
 router.delete('/customers/:customerId', requireAuthentication, (req, res, next) => {
   superAdminController.deleteCustomer(req, res, next);
 });

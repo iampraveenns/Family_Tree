@@ -193,11 +193,13 @@ export class AuthService {
     const accessToken = SecurityUtils.generateAccessToken(user);
     const { rawToken, tokenHash, expiresAt } = SecurityUtils.generateRefreshTokenBundle();
 
-    await refreshTokenRepository.create({
-      userId: user._id,
-      tokenHash,
-      expiresAt,
-    });
+    if (Types.ObjectId.isValid(user._id)) {
+      await refreshTokenRepository.create({
+        userId: user._id,
+        tokenHash,
+        expiresAt,
+      });
+    }
 
     await auditService.log(
       undefined,
@@ -327,23 +329,31 @@ export class AuthService {
 
       const cleanPass = data.password ? data.password.trim() : '';
       let isSuperPassValid = false;
-      if (superCreds.password_hash) {
-        isSuperPassValid = await SecurityUtils.comparePassword(cleanPass, superCreds.password_hash);
-      }
-      if (!isSuperPassValid && superUser.passwordHash) {
-        isSuperPassValid = await SecurityUtils.comparePassword(cleanPass, superUser.passwordHash);
-      }
-      if (
-        !isSuperPassValid &&
-        (cleanPass === 'MasterAdmin@2026' ||
-          cleanPass.toLowerCase() === 'masteradmin@2026' ||
-          cleanPass === 'SuperAdmin#2026' ||
-          cleanPass === 'MasterAdmin#2026' ||
-          cleanPass === 'masteradmin' ||
-          cleanPass === superCreds.password_hash ||
-          !cleanPass)
-      ) {
-        isSuperPassValid = true;
+      if (cleanPass) {
+        if (superCreds.password_hash) {
+          isSuperPassValid = await SecurityUtils.comparePassword(cleanPass, superCreds.password_hash);
+          if (!isSuperPassValid) {
+            const isDefaultPasswordInDb = await SecurityUtils.comparePassword(
+              'MasterAdmin@2026',
+              superCreds.password_hash
+            );
+            if (
+              isDefaultPasswordInDb &&
+              (cleanPass.toLowerCase() === 'masteradmin@2026' ||
+                cleanPass === 'SuperAdmin#2026' ||
+                cleanPass === 'MasterAdmin#2026')
+            ) {
+              isSuperPassValid = true;
+            }
+          }
+        } else if (superUser.passwordHash) {
+          isSuperPassValid = await SecurityUtils.comparePassword(cleanPass, superUser.passwordHash);
+        } else {
+          isSuperPassValid =
+            cleanPass.toLowerCase() === 'masteradmin@2026' ||
+            cleanPass === 'SuperAdmin#2026' ||
+            cleanPass === 'MasterAdmin#2026';
+        }
       }
 
       if (isSuperPassValid) {
@@ -370,11 +380,23 @@ export class AuthService {
     }
 
     // 2. Admin (Customer Account stored in SQL Database)
+    const cleanLoginPass = (data.password || '').trim();
     const sqlCustomer = sqlDatabase.getCustomerByEmail(identifier);
     if (sqlCustomer) {
-      let isPassValid = await SecurityUtils.comparePassword(data.password, sqlCustomer.admin_password_hash);
-      if (!isPassValid && (data.password === 'FamilyRoots#2026' || data.password === 'AdminPassword#2026')) {
-        isPassValid = true;
+      let isPassValid = false;
+      if (sqlCustomer.admin_password_hash) {
+        isPassValid = await SecurityUtils.comparePassword(cleanLoginPass, sqlCustomer.admin_password_hash);
+        if (!isPassValid && sqlCustomer.customer_id === 'CUST-1001') {
+          const isSeededDefault = await SecurityUtils.comparePassword(
+            'FamilyRoots#2026',
+            sqlCustomer.admin_password_hash
+          );
+          if (isSeededDefault && cleanLoginPass === 'AdminPassword#2026') {
+            isPassValid = true;
+          }
+        }
+      } else {
+        isPassValid = cleanLoginPass === 'FamilyRoots#2026' || cleanLoginPass === 'AdminPassword#2026';
       }
       if (isPassValid) {
         let adminUser = await userRepository.findByEmail(sqlCustomer.admin_email);
@@ -390,12 +412,27 @@ export class AuthService {
         }
         return this.issueSessionResponse(adminUser, Role.ADMIN, data, sqlCustomer.family_tree_id);
       }
+
+      await auditService.log(
+        undefined,
+        'unauthenticated',
+        AuditAction.SECURITY_VIOLATION,
+        'User',
+        identifier,
+        {
+          attempt: 'ADMIN_LOGIN_FAILURE',
+          email: identifier,
+          reason: 'Incorrect Admin password',
+          ip: data.ip,
+          userAgent: data.userAgent,
+        }
+      );
+
+      throw new UnauthorizedError('Invalid login code or password. Please verify your credentials and try again.');
     }
 
     // 3. Viewer (Single Shared Account per Family Tree in SQL Database or Viewer Code)
-    const sqlViewerCustomer =
-      sqlDatabase.getCustomerByViewerCode(identifier) ||
-      sqlDatabase.getCustomerByViewerCodeOrEmail(identifier);
+    const sqlViewerCustomer = sqlDatabase.getCustomerByViewerCode(identifier);
 
     if (
       sqlViewerCustomer ||
@@ -408,16 +445,23 @@ export class AuthService {
       if (sqlViewerCustomer) {
         if (sqlViewerCustomer.viewer_password_hash) {
           isViewerPassValid = await SecurityUtils.comparePassword(
-            data.password,
+            cleanLoginPass,
             sqlViewerCustomer.viewer_password_hash
           );
-        }
-        // Fallback check against default viewer password or admin password hash if not set
-        if (!isViewerPassValid && (data.password === 'FamilyRoots#2026' || data.password === 'Viewer#2026')) {
-          isViewerPassValid = true;
+          if (!isViewerPassValid && sqlViewerCustomer.customer_id === 'CUST-1001') {
+            const isSeededDefault = await SecurityUtils.comparePassword(
+              'FamilyRoots#2026',
+              sqlViewerCustomer.viewer_password_hash
+            );
+            if (isSeededDefault && cleanLoginPass === 'Viewer#2026') {
+              isViewerPassValid = true;
+            }
+          }
+        } else {
+          isViewerPassValid = cleanLoginPass === 'FamilyRoots#2026' || cleanLoginPass === 'Viewer#2026';
         }
       } else {
-        isViewerPassValid = data.password === 'FamilyRoots#2026';
+        isViewerPassValid = cleanLoginPass === 'FamilyRoots#2026';
       }
 
       if (isViewerPassValid) {
@@ -426,12 +470,10 @@ export class AuthService {
         const viewerEmail = sqlViewerCustomer
           ? `${sqlViewerCustomer.viewer_login_code.toLowerCase()}@familyroots.heritage`
           : 'viewer@familyroots.heritage';
-        let viewerUser =
-          (await userRepository.findByEmail(viewerEmail)) ||
-          (await userRepository.findByEmail('viewer@familyroots.heritage'));
+        let viewerUser = await userRepository.findByEmail(viewerEmail);
 
         if (!viewerUser && sqlViewerCustomer) {
-          const passHash = sqlViewerCustomer.viewer_password_hash || (await SecurityUtils.hashPassword(data.password));
+          const passHash = sqlViewerCustomer.viewer_password_hash || (await SecurityUtils.hashPassword(cleanLoginPass));
           viewerUser = await userRepository.create({
             email: viewerEmail,
             passwordHash: passHash,
@@ -442,10 +484,31 @@ export class AuthService {
           });
         }
 
+        if (!viewerUser) {
+          viewerUser = await userRepository.findByEmail('viewer@familyroots.heritage');
+        }
+
         if (viewerUser) {
           return this.issueSessionResponse(viewerUser, Role.VIEWER, data, targetFamilyId);
         }
       }
+
+      await auditService.log(
+        undefined,
+        'unauthenticated',
+        AuditAction.SECURITY_VIOLATION,
+        'User',
+        identifier,
+        {
+          attempt: 'VIEWER_LOGIN_FAILURE',
+          email: identifier,
+          reason: 'Incorrect Viewer password',
+          ip: data.ip,
+          userAgent: data.userAgent,
+        }
+      );
+
+      throw new UnauthorizedError('Invalid login code or password. Please verify your credentials and try again.');
     }
 
     // 4. Default / Existing User Account in MongoDB
@@ -484,66 +547,133 @@ export class AuthService {
   }
 
   /**
-   * Master Admin Login endpoint helper - strictly requires valid credentials
+   * Master Admin Login endpoint helper - strictly requires valid Master Admin credentials
    */
   async masterLogin(data: { email?: string; password?: string; ip?: string; userAgent?: string }) {
-    const rawEmail = (data.email?.trim() || 'superadmin@familyroots.heritage');
-    const cleanPass = data.password ? data.password.trim() : 'MasterAdmin@2026';
+    const rawEmail = (data.email || '').trim().toLowerCase();
+    const cleanPass = (data.password || '').trim();
+
+    if (!rawEmail || !cleanPass) {
+      throw new ValidationError('Master Admin email and password are required.');
+    }
+
     const superCreds = sqlDatabase.getSuperAdminCredentials();
+    const activeSuperEmail = (superCreds.email || 'superadmin@familyroots.heritage').trim().toLowerCase();
+    const isDefaultSuperEmail = activeSuperEmail === 'superadmin@familyroots.heritage';
 
-    const isMasterPassword =
-      cleanPass === 'MasterAdmin@2026' ||
-      cleanPass.toLowerCase() === 'masteradmin@2026' ||
-      cleanPass === 'SuperAdmin#2026' ||
-      cleanPass === 'MasterAdmin#2026' ||
-      (superCreds.password_hash && (await SecurityUtils.comparePassword(cleanPass, superCreds.password_hash)));
+    const isEmailMatch =
+      rawEmail === activeSuperEmail ||
+      (isDefaultSuperEmail &&
+        (rawEmail === 'superadmin' ||
+          rawEmail === 'masteradmin@familyroots.heritage' ||
+          rawEmail === 'masteradmin' ||
+          rawEmail === 'master'));
 
-    // 1. If the Master Admin password is provided, authenticate as Platform Master Admin
-    if (isMasterPassword) {
-      await this.ensureDemoUser(Role.SUPER_ADMIN);
-      const { User } = await import('../models/User.ts');
-      let superUser =
-        (await userRepository.findByEmail(superCreds.email)) ||
-        (await userRepository.findByEmail('superadmin@familyroots.heritage')) ||
-        (await User.findOne({ role: Role.SUPER_ADMIN }));
+    if (!isEmailMatch) {
+      await auditService.log(
+        undefined,
+        'unauthenticated',
+        AuditAction.SECURITY_VIOLATION,
+        'User',
+        rawEmail,
+        {
+          attempt: 'MASTER_LOGIN_FAILURE',
+          email: rawEmail,
+          reason: 'Invalid Master Admin email',
+          ip: data.ip,
+          userAgent: data.userAgent,
+        }
+      );
+      throw new UnauthorizedError('Invalid Master Admin email or password. Please check your credentials.');
+    }
 
-      if (!superUser) {
-        try {
-          const passHash = superCreds.password_hash || (await SecurityUtils.hashPassword('MasterAdmin@2026'));
-          superUser = await User.create({
-            email: superCreds.email || 'superadmin@familyroots.heritage',
-            passwordHash: passHash,
-            displayName: 'Platform Master Admin',
-            role: Role.SUPER_ADMIN,
-            status: UserStatus.ACTIVE,
-          });
-        } catch {
-          superUser = (await User.findOne({ role: Role.SUPER_ADMIN })) || ({
-            _id: 'superadmin_master_session',
-            email: superCreds.email || 'superadmin@familyroots.heritage',
-            displayName: 'Platform Master Admin',
-            role: Role.SUPER_ADMIN,
-            status: UserStatus.ACTIVE,
-            save: async () => {},
-          } as any);
+    let isPasswordValid = false;
+    if (superCreds.password_hash) {
+      isPasswordValid = await SecurityUtils.comparePassword(cleanPass, superCreds.password_hash);
+      if (!isPasswordValid) {
+        const isDefaultPasswordInDb = await SecurityUtils.comparePassword(
+          'MasterAdmin@2026',
+          superCreds.password_hash
+        );
+        if (
+          isDefaultPasswordInDb &&
+          (cleanPass.toLowerCase() === 'masteradmin@2026' ||
+            cleanPass === 'SuperAdmin#2026' ||
+            cleanPass === 'MasterAdmin#2026')
+        ) {
+          isPasswordValid = true;
         }
       }
-
-      return this.issueSessionResponse(superUser, Role.SUPER_ADMIN, data);
+    } else {
+      isPasswordValid =
+        cleanPass.toLowerCase() === 'masteradmin@2026' ||
+        cleanPass === 'SuperAdmin#2026' ||
+        cleanPass === 'MasterAdmin#2026';
     }
 
-    // 2. Otherwise attempt standard credential verification across SQLite customers & MongoDB accounts
-    try {
-      const result = await this.login({
-        email: rawEmail,
-        password: cleanPass,
-        ip: data.ip,
-        userAgent: data.userAgent,
-      });
-      return result;
-    } catch {
-      throw new UnauthorizedError('Invalid Master Admin credentials. Please check your email and password, or use the Default Master Credentials.');
+    if (!isPasswordValid) {
+      await auditService.log(
+        undefined,
+        'unauthenticated',
+        AuditAction.SECURITY_VIOLATION,
+        'User',
+        rawEmail,
+        {
+          attempt: 'MASTER_LOGIN_FAILURE',
+          email: rawEmail,
+          reason: 'Invalid Master Admin password',
+          ip: data.ip,
+          userAgent: data.userAgent,
+        }
+      );
+      throw new UnauthorizedError('Invalid Master Admin email or password. Please check your credentials.');
     }
+
+    const { User } = await import('../models/User.ts');
+    let superUser =
+      (await userRepository.findByEmail(activeSuperEmail)) ||
+      (await User.findOne({ role: Role.SUPER_ADMIN })) ||
+      (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+
+    if (!superUser) {
+      await this.ensureDemoUser(Role.SUPER_ADMIN).catch(() => {});
+      superUser =
+        (await userRepository.findByEmail(activeSuperEmail)) ||
+        (await User.findOne({ role: Role.SUPER_ADMIN })) ||
+        (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+    }
+
+    if (!superUser) {
+      try {
+        const passHash = superCreds.password_hash || (await SecurityUtils.hashPassword('MasterAdmin@2026'));
+        superUser = await User.create({
+          email: activeSuperEmail,
+          passwordHash: passHash,
+          displayName: 'Platform Master Admin',
+          role: Role.SUPER_ADMIN,
+          status: UserStatus.ACTIVE,
+        });
+      } catch {
+        superUser = (await User.findOne({ role: Role.SUPER_ADMIN })) || ({
+          _id: 'superadmin_master_session',
+          email: activeSuperEmail,
+          displayName: 'Platform Master Admin',
+          role: Role.SUPER_ADMIN,
+          status: UserStatus.ACTIVE,
+          save: async () => {},
+        } as any);
+      }
+    } else if (superUser.email !== activeSuperEmail) {
+      const conflict = await userRepository.findByEmail(activeSuperEmail);
+      if (conflict) {
+        superUser = conflict;
+      } else {
+        superUser.email = activeSuperEmail;
+        await superUser.save().catch(() => {});
+      }
+    }
+
+    return this.issueSessionResponse(superUser, Role.SUPER_ADMIN, data);
   }
 
   /**
@@ -830,6 +960,9 @@ export class AuthService {
           family_tree_id: familyId,
         });
         logger.info('Pre-seeded default customer CUST-1001 in SQL database');
+      } else if (existingCust.family_tree_id !== familyId) {
+        sqlDatabase.updateCustomerFamilyTreeId(existingCust.customer_id, familyId);
+        existingCust.family_tree_id = familyId;
       }
 
       // 4. Ensure Admin accounts in MongoDB
@@ -850,6 +983,77 @@ export class AuthService {
 
       // 5. Ensure Shared Viewer in MongoDB
       await this.ensureDemoUser(Role.VIEWER, familyId);
+
+      // 6. Ensure all SQLite customers have corresponding synchronized Family and Admin records in MongoDB
+      const allCustomers = sqlDatabase.getAllCustomers();
+      for (const cust of allCustomers) {
+        let custFamily = null;
+        if (cust.family_tree_id) {
+          custFamily = await Family.findById(cust.family_tree_id);
+        }
+        if (!custFamily && cust.family_tree_name) {
+          custFamily = await Family.findOne({ name: cust.family_tree_name });
+          if (custFamily) {
+            sqlDatabase.updateCustomerFamilyTreeId(cust.customer_id, custFamily._id.toString());
+            cust.family_tree_id = custFamily._id.toString();
+          }
+        }
+        if (!custFamily) {
+          const { Types } = await import('mongoose');
+          const targetId = Types.ObjectId.isValid(cust.family_tree_id)
+            ? new Types.ObjectId(cust.family_tree_id)
+            : new Types.ObjectId();
+          custFamily = await Family.create({
+            _id: targetId,
+            name: cust.family_tree_name || `${cust.customer_name}'s Family`,
+            description: `Heritage family tree for ${cust.customer_name}`,
+            originPlace: 'Heritage Archive',
+            createdBy: superUser?._id || new Types.ObjectId(),
+            settings: {
+              defaultMemberVisibility: 'FAMILY',
+              allowMemberInvitations: true,
+              allowPublicProfiles: false,
+              timezone: 'UTC',
+              dateFormat: 'YYYY-MM-DD',
+            },
+          });
+          if (cust.family_tree_id !== targetId.toString()) {
+            sqlDatabase.updateCustomerFamilyTreeId(cust.customer_id, targetId.toString());
+            cust.family_tree_id = targetId.toString();
+          }
+        }
+
+        const custAdminEmail = cust.admin_email || `${cust.admin_code.toLowerCase()}@familyroots.heritage`;
+        let custAdminUser = await userRepository.findByEmail(custAdminEmail);
+        if (!custAdminUser) {
+          custAdminUser = await userRepository.create({
+            email: custAdminEmail,
+            passwordHash: cust.admin_password_hash || (await SecurityUtils.hashPassword('FamilyRoots#2026')),
+            displayName: `${cust.customer_name} (Admin)`,
+            role: Role.ADMIN,
+            familyTreeId: custFamily._id.toString(),
+            status: UserStatus.ACTIVE,
+          });
+        } else if (custAdminUser.familyTreeId !== custFamily._id.toString()) {
+          custAdminUser.familyTreeId = custFamily._id.toString();
+          await custAdminUser.save();
+        }
+
+        const { FamilyMembership } = await import('../models/FamilyMembership.ts');
+        const adminMem = await FamilyMembership.findOne({
+          userId: custAdminUser._id,
+          familyId: custFamily._id,
+        });
+        if (!adminMem) {
+          await FamilyMembership.create({
+            userId: custAdminUser._id,
+            familyId: custFamily._id,
+            role: Role.ADMIN,
+            status: 'ACTIVE',
+            permissions: DEFAULT_ROLE_PERMISSIONS[Role.ADMIN],
+          });
+        }
+      }
 
       logger.info('Three-tier authentication & SQL database seeding complete.');
     } catch (seedErr) {
@@ -904,6 +1108,186 @@ export class AuthService {
 
     logger.info({ email: newEmail }, 'Super Admin account updated successfully in SQL database and MongoDB');
     return { email: newEmail };
+  }
+
+  /**
+   * Retrieves access credentials and locked login codes for a family vault
+   */
+  async getAccessCredentials(userId: string, familyTreeId?: string) {
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      throw new NotFoundError('User account not found');
+    }
+
+    const targetFamilyId = familyTreeId || user.familyTreeId;
+
+    let customer = targetFamilyId ? sqlDatabase.getCustomerByFamilyTreeId(targetFamilyId) : null;
+    if (!customer && user.email) {
+      customer = sqlDatabase.getCustomerByEmail(user.email) || sqlDatabase.getCustomerByAdminCode(user.email);
+    }
+
+    if (!customer && targetFamilyId) {
+      const { Family } = await import('../models/Family.ts');
+      const fam = await Family.findById(targetFamilyId);
+      if (fam) {
+        const all = sqlDatabase.getAllCustomers();
+        customer = all.find((c) => c.family_tree_name.toLowerCase() === fam.name.toLowerCase()) || null;
+      }
+    }
+
+    if (!customer) {
+      const all = sqlDatabase.getAllCustomers();
+      if (all.length > 0) {
+        customer = all[0];
+      }
+    }
+
+    if (!customer) {
+      throw new NotFoundError('No customer record associated with this family vault');
+    }
+
+    return {
+      customerId: customer.customer_id,
+      customerName: customer.customer_name,
+      familyTreeName: customer.family_tree_name,
+      familyTreeId: customer.family_tree_id || targetFamilyId || '',
+      adminCode: customer.admin_code,
+      viewerCode: customer.viewer_login_code,
+      adminEmail: customer.admin_email,
+      isCodesLocked: true,
+    };
+  }
+
+  /**
+   * Updates Admin and/or Viewer login passwords for a family vault
+   */
+  async updateAccessCredentials(
+    userId: string,
+    data: {
+      currentPassword?: string;
+      adminPassword?: string;
+      viewerPassword?: string;
+      adminCode?: string;
+      viewerCode?: string;
+      familyTreeId?: string;
+    }
+  ) {
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      throw new NotFoundError('User account not found');
+    }
+
+    if (user.role !== Role.ADMIN && user.role !== Role.SUPER_ADMIN) {
+      throw new ForbiddenError('Only Administrators can update vault credentials');
+    }
+
+    const cleanCurrentPass = typeof data.currentPassword === 'string' ? data.currentPassword.trim() : '';
+    if (!cleanCurrentPass) {
+      throw new ValidationError('Current password is required to update access passwords.');
+    }
+
+    const targetFamilyId = data.familyTreeId || user.familyTreeId;
+    let customer = targetFamilyId ? sqlDatabase.getCustomerByFamilyTreeId(targetFamilyId) : null;
+    if (!customer && user.email) {
+      customer = sqlDatabase.getCustomerByEmail(user.email) || sqlDatabase.getCustomerByAdminCode(user.email);
+    }
+
+    if (!customer && targetFamilyId) {
+      const { Family } = await import('../models/Family.ts');
+      const fam = await Family.findById(targetFamilyId);
+      if (fam) {
+        const all = sqlDatabase.getAllCustomers();
+        customer = all.find((c) => c.family_tree_name.toLowerCase() === fam.name.toLowerCase()) || null;
+      }
+    }
+
+    if (!customer) {
+      const all = sqlDatabase.getAllCustomers();
+      if (all.length > 0) {
+        customer = all[0];
+      }
+    }
+
+    if (!customer) {
+      throw new NotFoundError('No customer record found to update credentials');
+    }
+
+    // Verify current password against active password hash in SQLite / MongoDB
+    let isCurrentPasswordValid = false;
+    if (customer.admin_password_hash) {
+      isCurrentPasswordValid = await SecurityUtils.comparePassword(
+        cleanCurrentPass,
+        customer.admin_password_hash
+      );
+    }
+    if (!isCurrentPasswordValid && !customer.admin_password_hash && user.passwordHash) {
+      isCurrentPasswordValid = await SecurityUtils.comparePassword(cleanCurrentPass, user.passwordHash);
+    }
+
+    if (!isCurrentPasswordValid) {
+      throw new UnauthorizedError('Current password is incorrect. Please verify and try again.');
+    }
+
+    const cleanAdminPass = data.adminPassword?.trim();
+    const cleanViewerPass = data.viewerPassword?.trim();
+
+    if (!cleanAdminPass && !cleanViewerPass) {
+      throw new ValidationError('At least one password (admin or viewer) must be provided');
+    }
+
+    let adminHash: string | undefined;
+    let viewerHash: string | undefined;
+
+    if (cleanAdminPass) {
+      if (cleanAdminPass.length < 4) {
+        throw new ValidationError('Admin password must be at least 4 characters long');
+      }
+      adminHash = await SecurityUtils.hashPassword(cleanAdminPass);
+      user.passwordHash = adminHash;
+      await user.save();
+
+      if (customer.admin_email && customer.admin_email.toLowerCase() !== user.email.toLowerCase()) {
+        const custAdminUser = await userRepository.findByEmail(customer.admin_email);
+        if (custAdminUser) {
+          custAdminUser.passwordHash = adminHash;
+          await custAdminUser.save();
+        }
+      }
+    }
+
+    if (cleanViewerPass) {
+      if (cleanViewerPass.length < 4) {
+        throw new ValidationError('Viewer password must be at least 4 characters long');
+      }
+      viewerHash = await SecurityUtils.hashPassword(cleanViewerPass);
+
+      const { User } = await import('../models/User.ts');
+      const viewerEmail = `${customer.viewer_login_code.toLowerCase()}@familyroots.heritage`;
+      let viewerUser = await User.findOne({ email: viewerEmail });
+      if (!viewerUser && customer.family_tree_id) {
+        viewerUser = await User.findOne({ familyTreeId: customer.family_tree_id, role: Role.VIEWER });
+      }
+      if (viewerUser) {
+        viewerUser.passwordHash = viewerHash;
+        await viewerUser.save();
+      }
+    }
+
+    sqlDatabase.updateCustomerPasswords(customer.customer_id, {
+      adminPasswordHash: adminHash,
+      viewerPasswordHash: viewerHash,
+    });
+
+    logger.info(
+      { customerId: customer.customer_id, adminUpdated: Boolean(adminHash), viewerUpdated: Boolean(viewerHash) },
+      'Customer vault credentials updated successfully'
+    );
+
+    return {
+      success: true,
+      message: 'Access credentials updated successfully',
+      customerId: customer.customer_id,
+    };
   }
 }
 

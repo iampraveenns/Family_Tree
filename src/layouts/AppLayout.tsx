@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
-import { GitFork, LogOut, ShieldAlert, ShieldCheck, Eye, LayoutDashboard } from 'lucide-react';
+import { GitFork, LogOut, ShieldAlert, ShieldCheck, Eye, LayoutDashboard, KeyRound } from 'lucide-react';
 import { clearAuthTokens } from '../utils/api.ts';
 import { NotificationBell } from '../components/navigation/NotificationBell.tsx';
+import { AdminAccessModal } from '../components/genealogy/AdminAccessModal.tsx';
 
 export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -12,6 +13,7 @@ export const AppLayout: React.FC = () => {
     customerName: string;
     familyTreeName: string;
   } | null>(null);
+  const [isAccessModalOpen, setIsAccessModalOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -66,22 +68,19 @@ export const AppLayout: React.FC = () => {
               <span className="font-extrabold text-[15px] sm:text-base text-[#0F172A] tracking-tight leading-tight">
                 FamilyTree
               </span>
-              {/* Active Role/Login Title Indicator Stacked Directly Below FamilyTree Title */}
-              {isSuperAdmin ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-1.5 py-0.5 rounded-md mt-0.5 shadow-2xs leading-none">
-                  <ShieldAlert className="w-2.5 h-2.5 text-indigo-600" />
-                  <span>Master Admin</span>
-                </span>
-              ) : isViewer ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200/80 px-1.5 py-0.5 rounded-md mt-0.5 shadow-2xs leading-none">
-                  <Eye className="w-2.5 h-2.5 text-sky-600" />
-                  <span>Viewer</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2563EB] bg-blue-50 border border-blue-200/80 px-1.5 py-0.5 rounded-md mt-0.5 shadow-2xs leading-none">
-                  <ShieldCheck className="w-2.5 h-2.5 text-[#2563EB]" />
-                  <span>Admin</span>
-                </span>
+              {/* Active Role/Login Title Indicator Stacked Directly Below FamilyTree Title (Family tree routes only) */}
+              {!isSuperAdmin && (
+                isViewer ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200/80 px-1.5 py-0.5 rounded-md mt-0.5 shadow-2xs leading-none">
+                    <Eye className="w-2.5 h-2.5 text-sky-600" />
+                    <span>Viewer</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2563EB] bg-blue-50 border border-blue-200/80 px-1.5 py-0.5 rounded-md mt-0.5 shadow-2xs leading-none">
+                    <ShieldCheck className="w-2.5 h-2.5 text-[#2563EB]" />
+                    <span>Admin</span>
+                  </span>
+                )
               )}
             </div>
           </Link>
@@ -95,9 +94,21 @@ export const AppLayout: React.FC = () => {
           )}
         </div>
 
-        {/* Right: Notification Bell (directly to left of Sign Out) & Sign Out - Top Priority Stacking */}
+        {/* Right: Notification Bell (family trees only; hidden for Master Admin) & Sign Out */}
         <div className="flex items-center gap-2 relative z-[9999] overflow-visible">
-          <NotificationBell />
+          {!isSuperAdmin && !isViewer && (
+            <button
+              type="button"
+              onClick={() => setIsAccessModalOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-[#2563EB] hover:bg-blue-50 border border-slate-200 transition-colors cursor-pointer bg-white"
+              title="Access & Credentials Settings (Locked Login Codes & Password Updates)"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span className="hidden sm:inline">Access Settings</span>
+            </button>
+          )}
+
+          {!isSuperAdmin && <NotificationBell />}
 
           <button
             type="button"
@@ -138,6 +149,14 @@ export const AppLayout: React.FC = () => {
       <main className="flex-1 w-full h-[calc(100vh-3.5rem)] overflow-hidden relative bg-[#F8FAFC]">
         <Outlet />
       </main>
+
+      {/* Admin Access & Credentials Settings Modal */}
+      {!isSuperAdmin && !isViewer && (
+        <AdminAccessModal
+          isOpen={isAccessModalOpen}
+          onClose={() => setIsAccessModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

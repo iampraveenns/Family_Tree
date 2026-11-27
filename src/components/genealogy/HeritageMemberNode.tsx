@@ -358,11 +358,10 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
   );
   const fullName = member.displayName || `${member.firstName} ${member.lastName}`;
 
-  // Housename and location for member node (under DOB)
-  const houseName = (member.houseName || (member as any).housename || (member as any).house)?.trim() || null;
+  // Location for member node (under DOB)
   const location =
     (member.location !== undefined ? member.location : member.birthPlace)?.trim() || null;
-  const showHouseAndLocation = !isSecondarySpouse && Boolean(houseName || location);
+  const showLocation = !isSecondarySpouse && Boolean(location);
 
   // Check if branch name is present and not Root Lineage
   const hasCustomBranch = Boolean(
@@ -473,25 +472,25 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
         width: 280,
         height: 160,
         backgroundColor: nodePalette.background,
-        borderColor: isPathHighlighted || isSelected || isFocused
-          ? '#2563EB'
-          : isHovered
-          ? '#94A3B8'
+        borderColor: isHovered
+          ? '#D4B83E'
+          : isPathHighlighted || isSelected || isFocused
+          ? '#D4B83E'
           : isHoverRelated
-          ? '#CBD5E1'
+          ? '#EAB308'
           : nodePalette.border,
         color: nodePalette.text,
       }}
       aria-label={`Family member ${fullName}, Generation ${member.generation}`}
-      className={`group relative w-[280px] h-[160px] box-border rounded-2xl border-[1.5px] p-2.5 transition-all duration-200 ease-out cursor-default select-none outline-none flex flex-col justify-between shadow-xs ${
+      className={`group relative w-[280px] h-[160px] box-border rounded-2xl border-[1.5px] p-2.5 transition-all duration-200 ease-out cursor-default select-none outline-none flex flex-col justify-between shadow-xs hover:border-[#D4B83E] ${
         isPhotoMenuOpen ? 'overflow-visible z-50' : 'overflow-hidden'
       } ${
         isPathHighlighted
-          ? 'shadow-[0_0_0_2px_#94A3B8,0_8px_24px_rgba(37,99,235,0.18)] z-30'
+          ? 'shadow-[0_0_0_2px_#D4B83E,0_8px_24px_rgba(212,184,62,0.22)] z-30'
           : isSelected
-          ? 'shadow-[0_0_0_2px_#94A3B8,0_8px_24px_rgba(37,99,235,0.18)] -translate-y-0.5 z-30'
+          ? 'shadow-[0_0_0_2px_#D4B83E,0_8px_24px_rgba(212,184,62,0.22)] -translate-y-0.5 z-30'
           : isFocused
-          ? 'shadow-[0_4px_16px_rgba(37,99,235,0.14)] z-20'
+          ? 'shadow-[0_4px_16px_rgba(212,184,62,0.18)] z-20'
           : isHovered
           ? '-translate-y-0.5 shadow-md z-20'
           : isHoverRelated
@@ -698,7 +697,7 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                 member={member}
                 size="sm"
                 isLiving={member.isLiving}
-                className="w-full h-full rounded-full transition-all duration-150 group-hover/avatar:ring-2 group-hover/avatar:ring-[#2563EB] group-hover/avatar:shadow-md"
+                className="w-full h-full rounded-full transition-all duration-150 group-hover/avatar:ring-2 group-hover/avatar:ring-[#D4B83E] group-hover/avatar:shadow-md"
               />
               {/* Subtle Zoom indicator on hover */}
               <span
@@ -751,12 +750,12 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
         )}
 
         <div className="flex-1 min-w-0">
-          <h4 className="text-[13.5px] font-bold text-[#263449] truncate group-hover:text-[#2563EB] transition-colors leading-snug">
+          <h4 className="text-[13.5px] font-bold text-[#263449] truncate group-hover:text-[#D4B83E] transition-colors leading-snug">
             {fullName}
           </h4>
 
-          {/* Life Dates & Member Details: DOB, Housename, Location, DOM, DOD */}
-          {(dateRows.length > 0 || showHouseAndLocation) && (
+          {/* Life Dates & Member Details: DOB, Location, DOM, DOD */}
+          {(dateRows.length > 0 || showLocation) && (
             <div className="mt-0.5 text-[10px] font-medium leading-[14px] space-y-0.5 flex flex-col justify-start">
               {/* 1. DOB field */}
               {dateRows
@@ -771,28 +770,15 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                   </p>
                 ))}
 
-              {/* 2. Housename and Location under DOB (only on member node, not under spouse) */}
-              {!isSecondarySpouse && (
-                <>
-                  {houseName && (
-                    <p
-                      data-testid={`node-housename-${member.id}`}
-                      className="truncate whitespace-nowrap text-[#263449]"
-                      title={`Housename: ${houseName}`}
-                    >
-                      Housename: {houseName}
-                    </p>
-                  )}
-                  {location && (
-                    <p
-                      data-testid={`node-location-${member.id}`}
-                      className="truncate whitespace-nowrap text-[#263449]"
-                      title={`Location: ${location}`}
-                    >
-                      Location: {location}
-                    </p>
-                  )}
-                </>
+              {/* 2. Location under DOB (only on member node, not under spouse) */}
+              {!isSecondarySpouse && location && (
+                <p
+                  data-testid={`node-location-${member.id}`}
+                  className="truncate whitespace-nowrap text-[#263449]"
+                  title={`Location: ${location}`}
+                >
+                  Location: {location}
+                </p>
               )}
 
               {/* 3. DOM & DOD fields (DOM displayed in same #263449 color as Location & DOB) */}

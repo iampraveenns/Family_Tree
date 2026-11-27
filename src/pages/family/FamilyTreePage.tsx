@@ -136,13 +136,13 @@ const FamilyTreeInner: React.FC = () => {
 
   useEffect(() => {
     if (currentFamily?.id) {
-      if (memories.length === 0) fetchMemories(currentFamily.id);
-      if (events.length === 0) fetchTimeline(currentFamily.id);
+      fetchMemories(currentFamily.id);
+      fetchTimeline(currentFamily.id);
       fetchPermissions(currentFamily.id);
     } else {
       fetchFamilyTree();
     }
-  }, [currentFamily?.id, fetchFamilyTree, fetchPermissions, memories.length, events.length]);
+  }, [currentFamily?.id, fetchFamilyTree, fetchPermissions, fetchMemories, fetchTimeline]);
 
   // Strictly lock user permissions to the authenticated session role (SUPER_ADMIN, ADMIN, or VIEWER)
   const isAdmin = useMemo(() => {
@@ -338,6 +338,11 @@ const FamilyTreeInner: React.FC = () => {
         let targetMemberId = match?.id || memberId;
         let famId = match?.familyId || currentFam?.id || activeFamId;
 
+        // If member's familyId is not active, see if any available family matches
+        if (match?.familyId && availableFamilies.some((f) => f.id === match.familyId)) {
+          famId = match.familyId;
+        }
+
         if (!famId && availableFamilies.length > 0) {
           famId = availableFamilies[0].id;
         }
@@ -358,7 +363,7 @@ const FamilyTreeInner: React.FC = () => {
           birthPlace: data.birthPlace !== undefined ? data.birthPlace.trim() : undefined,
           houseName: data.houseName !== undefined ? data.houseName.trim() : undefined,
           location: data.location !== undefined ? data.location.trim() : undefined,
-          profilePhoto: data.photoUrl || undefined,
+          profilePhoto: data.photoUrl !== undefined ? data.photoUrl.trim() : undefined,
           biography: data.biography || undefined,
           nodeColor: data.nodeColor || undefined,
           branchIds: (() => {
@@ -619,29 +624,42 @@ const FamilyTreeInner: React.FC = () => {
 
       const res = await authenticatedFetch(`/api/families/${famId}/members/${memberId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ profilePhoto: cleanUrl || null }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profilePhoto: cleanUrl }),
       });
 
-      if (res.ok) {
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
         await fetchFamilyTree(famId);
+        const refreshedMembers = useFamilyStore.getState().members;
+        const refreshedMember = refreshedMembers.find((m) => m.id === memberId);
+
         if (selectedMember?.id === memberId) {
           setSelectedMember((prev) =>
-            prev
-              ? { ...prev, profilePhoto: cleanUrl || undefined, avatar: cleanUrl || undefined }
+            refreshedMember
+              ? refreshedMember
+              : prev
+              ? { ...prev, profilePhoto: cleanUrl, avatar: cleanUrl }
               : null
           );
         }
         if (drawerMember?.id === memberId) {
           setDrawerMember((prev) =>
-            prev
-              ? { ...prev, profilePhoto: cleanUrl || undefined, avatar: cleanUrl || undefined }
+            refreshedMember
+              ? refreshedMember
+              : prev
+              ? { ...prev, profilePhoto: cleanUrl, avatar: cleanUrl }
               : null
           );
         }
         setEditingPhotoMemberId(null);
+        success(cleanUrl ? 'Profile photo updated' : 'Profile photo reset to default avatar');
+      } else {
+        toastError(json?.message || json?.error?.message || 'Failed to update profile photo');
       }
     } catch (err) {
       console.error('Failed to update member photo URL', err);
+      toastError('Failed to update profile photo');
     } finally {
       setIsSavingPhoto(false);
     }
@@ -818,13 +836,22 @@ const FamilyTreeInner: React.FC = () => {
           data: {
             ...node.data,
             isLoading: isCurrentStarterLoading,
+            canAddRelatives: isAdmin,
             onAddStarterMember: () => {
+              if (!isAdmin) {
+                toastError('Permission denied: Only Admin can add members to the family tree.', 'View-Only Access');
+                return;
+              }
               setTargetReferenceMember(null);
               setRelationshipType('CHILD');
               setIsAddRelationshipOpen(true);
               setShowHint(false);
             },
             onAddStarterSpouse: (partnerId?: string) => {
+              if (!isAdmin) {
+                toastError('Permission denied: Only Admin can add spouses to the family tree.', 'View-Only Access');
+                return;
+              }
               if (members.length === 0) {
                 // If 0 members, prompt creation for the primary member first
                 setTargetReferenceMember(null);
@@ -1256,6 +1283,13 @@ const FamilyTreeInner: React.FC = () => {
   // Handle Add Relationship Form Submission
   const handleAddRelationshipSubmit = async (formData: MemberFormData) => {
     if (isSubmitting) return;
+
+    if (!isAdmin) {
+      toastError('Permission denied: Only Admin can add members to the family tree.', 'View-Only Access');
+      setIsAddRelationshipOpen(false);
+      return;
+    }
+
     const isRoot = members.length === 0 || (!targetReferenceMember && !selectedMember);
     const refMember = targetReferenceMember || selectedMember;
 
@@ -1397,6 +1431,31 @@ const FamilyTreeInner: React.FC = () => {
         relType === 'STEP_CHILD'
       ) {
         calculatedGen = (refMember!.generation || 1) + 1;
+
+        // Validation: Child DOB must be greater than parents' marriage date (DOM)
+        const spouseRel = relationships.find(
+          (r) =>
+            r.relationshipType === 'SPOUSE' &&
+            (r.sourceMemberId === refMember!.id || r.targetMemberId === refMember!.id) &&
+            (r.marriageDate || (r.metadata as any)?.marriageDate)
+        );
+        const rawMarriageDate =
+          (refMember as any)?.dateOfMarriage ||
+          (refMember as any)?.marriageDate ||
+          spouseRel?.marriageDate ||
+          (spouseRel?.metadata as any)?.marriageDate ||
+          '';
+        const cleanParentDom = rawMarriageDate.includes('T')
+          ? rawMarriageDate.split('T')[0]
+          : /^\d{4}$/.test(rawMarriageDate)
+          ? `${rawMarriageDate}-01-01`
+          : rawMarriageDate.slice(0, 10);
+
+        if (cleanParentDom && birthDate && birthDate <= cleanParentDom) {
+          throw new Error(
+            `Child's Date of Birth (${birthDate}) must be greater than the parents' Marriage Date (${cleanParentDom}).`
+          );
+        }
       } else if (
         relType === 'PARENT' ||
         relType === 'ADOPTIVE_PARENT' ||
@@ -1622,6 +1681,24 @@ const FamilyTreeInner: React.FC = () => {
     );
   }, [editModalMember, relationships]);
 
+  const activeAddRelationshipSpouseMarriageDate = useMemo(() => {
+    const targetRef = targetReferenceMember || selectedMember;
+    if (!targetRef) return null;
+    const spouseRel = relationships.find(
+      (r) =>
+        r.relationshipType === 'SPOUSE' &&
+        (r.sourceMemberId === targetRef.id || r.targetMemberId === targetRef.id) &&
+        (r.marriageDate || (r.metadata as any)?.marriageDate)
+    );
+    return (
+      (targetRef as any)?.dateOfMarriage ||
+      (targetRef as any)?.marriageDate ||
+      spouseRel?.marriageDate ||
+      (spouseRel?.metadata as any)?.marriageDate ||
+      null
+    );
+  }, [targetReferenceMember, selectedMember, relationships]);
+
   return (
     <div className="flex flex-col h-[calc(100vh-8.5rem)] relative">
       {/* Top Header & Canvas Filters Bar */}
@@ -1827,7 +1904,7 @@ const FamilyTreeInner: React.FC = () => {
             )}
           </div>
 
-          {/* Role-Specific Actions: Add Relative for Admin */}
+          {/* Role-Specific Actions: Add Relative / Starting Member for Admin */}
           {isAdmin && (
             <Button
               size="sm"
@@ -2858,6 +2935,7 @@ const FamilyTreeInner: React.FC = () => {
             : false
         }
         initialRelationshipType={relationshipType}
+        referenceMemberSpouseMarriageDate={activeAddRelationshipSpouseMarriageDate}
         branches={branches}
         isSubmitting={isSubmitting}
         isFullscreen={isFullscreen}

@@ -267,6 +267,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, Permission[]> = {
     Permission.VIEW_MEMBER,
     Permission.VIEW_MEMORY,
     Permission.UPLOAD_MEMORY,
+    Permission.EDIT_MEMORY,
+    Permission.DELETE_MEMORY,
   ],
   // Compatibility fallbacks for legacy references
   [Role.FAMILY_OWNER]: Object.values(Permission),

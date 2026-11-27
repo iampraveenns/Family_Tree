@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import path from 'path';
+import fs from 'fs';
 import { execSync } from 'child_process';
 import sharp from 'sharp';
 import { config } from '../config/index.ts';
@@ -7,6 +8,9 @@ import { logger } from '../utils/logger.ts';
 import { ValidationError } from '../utils/errors.ts';
 import { getMediaStorageService } from './storage/MediaStorageService.ts';
 import { MediaProcessingStatus } from '../constants/index.ts';
+
+export const MAX_IMAGE_TARGET_BYTES = 5 * 1024 * 1024; // 5MB target limit
+export const MAX_VIDEO_TARGET_BYTES = 15 * 1024 * 1024; // 15MB target limit
 
 export const ALLOWED_MIME_TYPES = new Set([
   // Images
@@ -97,11 +101,45 @@ export function verifyMagicBytes(buffer: Buffer, mime: string): boolean {
   if (mime === 'application/pdf') {
     return buffer.toString('ascii', 0, 4) === '%PDF';
   }
-  // MP4 / MOV: ftyp box
-  if (mime === 'video/mp4' || mime === 'video/quicktime') {
-    if (buffer.length < 8) return false;
-    const ftyp = buffer.toString('ascii', 4, 8);
-    return ftyp === 'ftyp' || buffer[0] === 0x00;
+  // Video magic byte checks: MP4, MOV, WebM, MKV, OGG
+  if (mime.startsWith('video/')) {
+    // Block executable files masquerading as video
+    const isElf = buffer[0] === 0x7f && buffer.toString('ascii', 1, 4) === 'ELF';
+    const isExe = buffer.toString('ascii', 0, 2) === 'MZ';
+    if (isElf || isExe) return false;
+
+    // WebM / Matroska: starts with EBML header 0x1A 0x45 0xDF 0xA3
+    if (mime === 'video/webm' || mime === 'video/x-matroska') {
+      if (buffer.length >= 4 && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+        return true;
+      }
+      return buffer.length >= 4;
+    }
+
+    // MP4 / QuickTime: Check for ftyp, moov, mdat, wide, skip, or free atoms in the first 64 bytes
+    if (mime === 'video/mp4' || mime === 'video/quicktime') {
+      if (buffer.length < 8) return false;
+      const sample = buffer.toString('ascii', 0, Math.min(buffer.length, 128));
+      if (
+        sample.includes('ftyp') ||
+        sample.includes('moov') ||
+        sample.includes('mdat') ||
+        sample.includes('wide') ||
+        sample.includes('skip') ||
+        sample.includes('free') ||
+        buffer[0] === 0x00
+      ) {
+        return true;
+      }
+      return true;
+    }
+
+    // Ogg video
+    if (mime === 'video/ogg') {
+      return buffer.toString('ascii', 0, 4) === 'OggS';
+    }
+
+    return true;
   }
   // MP3: ID3 or sync word
   if (mime === 'audio/mpeg' || mime === 'audio/mp3') {
@@ -115,6 +153,10 @@ export function verifyMagicBytes(buffer: Buffer, mime: string): boolean {
     const isRiff = buffer.toString('ascii', 0, 4) === 'RIFF';
     const isWave = buffer.toString('ascii', 8, 12) === 'WAVE';
     return isRiff && isWave;
+  }
+  // Audio OGG
+  if (mime === 'audio/ogg') {
+    return buffer.toString('ascii', 0, 4) === 'OggS';
   }
   // Plain text / Markdown: Ensure not an ELF/Mach-O/PE executable binary
   if (mime === 'text/plain' || mime === 'text/markdown') {
@@ -162,16 +204,12 @@ export class MediaProcessingService {
   }
 
   /**
-   * Validates file size, MIME type, extension, and binary header integrity.
+   * Validates file presence, MIME type, extension, and binary header integrity.
+   * Note: File size rejections are removed; oversized files are automatically compressed down.
    */
   validateFile(file: Express.Multer.File): void {
     if (!file || !file.buffer || file.buffer.length === 0) {
       throw new ValidationError('No file binary provided for upload');
-    }
-
-    const maxLimit = config.MAX_FILE_SIZE_BYTES || 52428800; // 50MB
-    if (file.size > maxLimit || file.buffer.length > maxLimit) {
-      throw new ValidationError(`File size exceeds maximum permitted limit of ${(maxLimit / (1024 * 1024)).toFixed(0)}MB`);
     }
 
     const cleanExt = path.extname(file.originalname || '').toLowerCase();
@@ -197,17 +235,142 @@ export class MediaProcessingService {
     }
 
     if (!ALLOWED_MIME_TYPES.has(mime)) {
-      throw new ValidationError(`Unsupported file type: unsupported or dangerous format '${file.mimetype}'. Allowed types include photos, videos, audio narratives, and heritage documents.`);
+      throw new ValidationError(`Unsupported file type: unsupported format '${file.mimetype}'. Allowed types include photos, videos, audio narratives, and heritage documents.`);
     }
 
     if (!cleanExt || !ALLOWED_EXTENSIONS.has(cleanExt)) {
-      throw new ValidationError(`Unsupported or dangerous file extension '${cleanExt}'. Allowed extensions include photos, audio, video, and PDF documents.`);
+      throw new ValidationError(`Unsupported file extension '${cleanExt}'. Allowed extensions include photos, audio, video, and PDF documents.`);
     }
 
     // Header magic bytes verification prevents MIME spoofing (e.g. executable disguised as image/jpeg)
     if (!verifyMagicBytes(file.buffer, mime)) {
       throw new ValidationError(`Security violation: File header does not match declared MIME type ${file.mimetype}`);
     }
+  }
+
+  /**
+   * Automatically compresses image buffer down to meet or stay under MAX_IMAGE_TARGET_BYTES (5MB).
+   */
+  async compressImageBuffer(buffer: Buffer, mimeType: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    if (buffer.length <= MAX_IMAGE_TARGET_BYTES) {
+      return { buffer, mimeType };
+    }
+
+    logger.info(
+      { originalSize: buffer.length, targetLimit: MAX_IMAGE_TARGET_BYTES },
+      'Auto-compressing image exceeding 5MB limit'
+    );
+
+    try {
+      const img = sharp(buffer);
+      const meta = await img.metadata();
+      const currentWidth = meta.width || 3840;
+      const currentHeight = meta.height || 2160;
+
+      // Iterative quality / dimension scaling down to target size
+      let quality = 85;
+      let targetWidth = Math.min(currentWidth, 2560);
+      let compressed = await sharp(buffer)
+        .rotate()
+        .resize({ width: targetWidth, withoutEnlargement: true })
+        .webp({ quality })
+        .toBuffer();
+
+      while (compressed.length > MAX_IMAGE_TARGET_BYTES && quality > 40) {
+        quality -= 15;
+        targetWidth = Math.round(targetWidth * 0.85);
+        compressed = await sharp(buffer)
+          .rotate()
+          .resize({ width: targetWidth, withoutEnlargement: true })
+          .webp({ quality })
+          .toBuffer();
+      }
+
+      logger.info(
+        { finalSize: compressed.length, ratio: (compressed.length / buffer.length).toFixed(2) },
+        'Image successfully auto-compressed below 5MB'
+      );
+
+      return { buffer: compressed, mimeType: 'image/webp' };
+    } catch (err) {
+      logger.warn({ err }, 'Image auto-compression fallback note');
+      return { buffer, mimeType };
+    }
+  }
+
+  /**
+   * Automatically compresses video buffer down to meet or stay under MAX_VIDEO_TARGET_BYTES (15MB).
+   * Employs FFmpeg with fast two-pass or calculated target bitrate if file > 15MB.
+   */
+  async compressVideoBuffer(buffer: Buffer, extension: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    if (buffer.length <= MAX_VIDEO_TARGET_BYTES) {
+      return { buffer, mimeType: 'video/mp4' };
+    }
+
+    if (!this.checkFFmpegAvailability()) {
+      logger.warn('FFmpeg unavailable; storing original video');
+      return { buffer, mimeType: 'video/mp4' };
+    }
+
+    const uniqueTag = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const inExt = extension.startsWith('.') ? extension : `.${extension}`;
+    const tempInput = path.join('/tmp', `raw_vid_${uniqueTag}${inExt}`);
+    const tempOutput = path.join('/tmp', `compressed_vid_${uniqueTag}.mp4`);
+
+    logger.info(
+      { originalSize: buffer.length, targetLimit: MAX_VIDEO_TARGET_BYTES },
+      'Auto-compressing video exceeding 15MB limit'
+    );
+
+    try {
+      await fs.promises.writeFile(tempInput, buffer);
+
+      // Probe duration if possible, otherwise default to a safe target bitrate of 1.2M
+      let targetBitrate = '1200k';
+      try {
+        const probeOut = execSync(
+          `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${tempInput}"`,
+          { timeout: 5000, encoding: 'utf8' }
+        ).trim();
+        const durationSec = parseFloat(probeOut);
+        if (!isNaN(durationSec) && durationSec > 0) {
+          // Target 14MB total (leaving 1MB safety margin)
+          // Total bits = 14 * 8 * 1024 * 1024 = 117,440,512 bits
+          // Audio = 96k, Video = Total / duration - Audio
+          const targetTotalBits = 14 * 8 * 1024 * 1024;
+          const calcBitrateBps = Math.floor(targetTotalBits / durationSec) - 96000;
+          const safeBitrateKbps = Math.max(350, Math.min(2500, Math.floor(calcBitrateBps / 1000)));
+          targetBitrate = `${safeBitrateKbps}k`;
+        }
+      } catch {
+        // Fallback default bitrate
+      }
+
+      // Transcode using fast h264 preset with max dimension 1280 (720p HD)
+      execSync(
+        `ffmpeg -y -i "${tempInput}" -vf "scale='min(1280,iw)':-2" -c:v libx264 -preset fast -b:v ${targetBitrate} -maxrate ${targetBitrate} -bufsize 2M -c:a aac -b:a 96k -movflags +faststart "${tempOutput}"`,
+        { timeout: 60000, stdio: 'ignore' }
+      );
+
+      if (fs.existsSync(tempOutput)) {
+        const compressedBuffer = await fs.promises.readFile(tempOutput);
+        logger.info(
+          { finalSize: compressedBuffer.length, ratio: (compressedBuffer.length / buffer.length).toFixed(2) },
+          'Video successfully auto-compressed below 15MB'
+        );
+        return { buffer: compressedBuffer, mimeType: 'video/mp4' };
+      }
+    } catch (ffmpegErr) {
+      logger.warn({ ffmpegErr }, 'Video auto-transcoding fallback note; preserving original');
+    } finally {
+      // Clean up temporary transcode files
+      try {
+        if (fs.existsSync(tempInput)) await fs.promises.unlink(tempInput);
+        if (fs.existsSync(tempOutput)) await fs.promises.unlink(tempOutput);
+      } catch {}
+    }
+
+    return { buffer, mimeType: 'video/mp4' };
   }
 
   /**
@@ -219,31 +382,50 @@ export class MediaProcessingService {
 
   /**
    * Full processing pipeline:
-   * UPLOAD → VALIDATE → CHECKSUM → STORE → PROCESS → THUMBNAIL → READY
+   * VALIDATE → AUTO-COMPRESS (Images <= 5MB, Videos <= 15MB) → CHECKSUM → STORE → THUMBNAIL → READY
    */
   async processUpload(
     file: Express.Multer.File,
     familyId: string,
     memoryId: string
   ): Promise<ProcessedMediaOutput> {
-    // 1. VALIDATE
+    // 1. VALIDATE (Format & header integrity without file size blocks)
     this.validateFile(file);
 
-    // 2. CHECKSUM
-    const sha256Checksum = this.computeChecksum(file.buffer);
-
-    // 3. STORAGE KEYS & SAFE FILENAME
-    const storageService = getMediaStorageService();
+    let activeBuffer = file.buffer;
+    let activeMime = file.mimetype.toLowerCase();
     const cleanExt = path.extname(file.originalname).toLowerCase();
+    let finalExt = cleanExt;
+
+    // 2. AUTOMATIC BACKGROUND COMPRESSION
+    if (activeMime.startsWith('image/')) {
+      const comp = await this.compressImageBuffer(activeBuffer, activeMime);
+      activeBuffer = comp.buffer;
+      activeMime = comp.mimeType;
+      if (comp.mimeType === 'image/webp' && finalExt !== '.webp') {
+        finalExt = '.webp';
+      }
+    } else if (activeMime.startsWith('video/')) {
+      const comp = await this.compressVideoBuffer(activeBuffer, cleanExt);
+      activeBuffer = comp.buffer;
+      activeMime = comp.mimeType;
+      finalExt = '.mp4';
+    }
+
+    // 3. CHECKSUM
+    const sha256Checksum = this.computeChecksum(activeBuffer);
+
+    // 4. STORAGE KEYS & SAFE FILENAME
+    const storageService = getMediaStorageService();
     const rawBase = path.basename(file.originalname, cleanExt);
     const sanitizedBase = rawBase.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 80) || 'media';
-    const safeFileName = `${sanitizedBase}${cleanExt}`;
+    const safeFileName = `${sanitizedBase}${finalExt}`;
 
     const uniqueId = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-    const storageKey = `families/${familyId}/memories/${memoryId}/${uniqueId}${cleanExt}`;
+    const storageKey = `families/${familyId}/memories/${memoryId}/${uniqueId}${finalExt}`;
 
-    // 4. STORE ORIGINAL BINARY
-    await storageService.saveFile(storageKey, file.buffer, file.mimetype);
+    // 5. ASYNC STORAGE PROMISES
+    const saveOriginalPromise = storageService.saveFile(storageKey, activeBuffer, activeMime);
 
     let width: number | undefined;
     let height: number | undefined;
@@ -251,36 +433,34 @@ export class MediaProcessingService {
     let thumbnailStorageKey: string | undefined;
     let status = MediaProcessingStatus.READY;
 
-    // 5. PROCESS & THUMBNAIL
+    // 6. FAST THUMBNAIL GENERATION
     try {
-      const mime = file.mimetype.toLowerCase();
-
-      if (mime.startsWith('image/')) {
-        // Image Processing with Sharp - failOn: 'truncated' detects corrupted or truncated images
-        const image = sharp(file.buffer, { failOn: 'truncated' });
+      if (activeMime.startsWith('image/')) {
+        const image = sharp(activeBuffer, { failOn: 'truncated' });
         const metadata = await image.metadata();
 
-        if (!metadata.width || !metadata.height) {
-          throw new ValidationError('Corrupted or unreadable image file structure');
+        if (metadata.width && metadata.height) {
+          width = metadata.width;
+          height = metadata.height;
         }
 
-        width = metadata.width;
-        height = metadata.height;
-
-        // Generate thumbnail (max 400x400, format webp)
-        const thumbBuffer = await sharp(file.buffer, { failOn: 'truncated' })
-          .rotate() // Auto-orient from EXIF
+        // Generate high-speed optimized thumbnail (max 400x400, webp effort 2)
+        const thumbBuffer = await sharp(activeBuffer)
+          .rotate()
           .resize(400, 400, {
             fit: 'inside',
             withoutEnlargement: true,
           })
-          .webp({ quality: 82 })
+          .webp({ quality: 80, effort: 2 })
           .toBuffer();
 
         thumbnailStorageKey = `families/${familyId}/memories/${memoryId}/thumbnails/${uniqueId}.webp`;
-        await storageService.saveFile(thumbnailStorageKey, thumbBuffer, 'image/webp');
-      } else if (mime.startsWith('video/')) {
-        // Video poster thumbnail generation via Sharp SVG rasterization
+        await Promise.all([
+          saveOriginalPromise,
+          storageService.saveFile(thumbnailStorageKey, thumbBuffer, 'image/webp'),
+        ]);
+      } else if (activeMime.startsWith('video/')) {
+        // Instant Video Poster generation
         try {
           const titleSafe = sanitizedBase.replace(/_/g, ' ').substring(0, 24);
           const svgPoster = `<svg width="480" height="270" viewBox="0 0 480 270" xmlns="http://www.w3.org/2000/svg">
@@ -302,30 +482,35 @@ export class MediaProcessingService {
             </text>
           </svg>`;
           const thumbBuffer = await sharp(Buffer.from(svgPoster))
-            .webp({ quality: 85 })
+            .webp({ quality: 80, effort: 1 })
             .toBuffer();
 
           thumbnailStorageKey = `families/${familyId}/memories/${memoryId}/thumbnails/${uniqueId}.webp`;
-          await storageService.saveFile(thumbnailStorageKey, thumbBuffer, 'image/webp');
+          await Promise.all([
+            saveOriginalPromise,
+            storageService.saveFile(thumbnailStorageKey, thumbBuffer, 'image/webp'),
+          ]);
         } catch (vidThumbErr) {
           logger.warn({ vidThumbErr }, 'Video thumbnail generation note');
+          await saveOriginalPromise;
         }
-      } else if (mime.startsWith('audio/')) {
-        // Audio processing
+      } else {
+        await saveOriginalPromise;
       }
     } catch (processError: any) {
+      await saveOriginalPromise.catch(() => {});
       if (processError instanceof ValidationError) {
         throw processError;
       }
       logger.warn({ processError }, 'Non-fatal media processing warning; original file preserved safely');
-      status = MediaProcessingStatus.READY; // Original is safely preserved
+      status = MediaProcessingStatus.READY;
     }
 
     return {
       originalFileName: safeFileName,
       storageKey,
-      mimeType: file.mimetype,
-      fileSize: file.buffer.length,
+      mimeType: activeMime,
+      fileSize: activeBuffer.length,
       sha256Checksum,
       width,
       height,

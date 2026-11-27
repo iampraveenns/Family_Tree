@@ -193,6 +193,11 @@ export class MemberService {
     if (data.houseName !== undefined && typeof data.houseName === 'string') {
       data.houseName = data.houseName.trim();
     }
+    if (data.profilePhoto !== undefined) {
+      data.profilePhoto = typeof data.profilePhoto === 'string' && data.profilePhoto.trim().length > 0
+        ? data.profilePhoto.trim()
+        : '';
+    }
 
     // 2. Validate and resolve branch references if provided
     if (data.branchIds && data.branchIds.length > 0) {
@@ -319,6 +324,9 @@ export class MemberService {
       if (!member && familyId !== resolvedFamilyId && Types.ObjectId.isValid(familyId)) {
         member = await memberRepository.findByFamilyAndId(familyId, memberId);
       }
+      if (!member) {
+        member = await memberRepository.findById(memberId);
+      }
     }
 
     if (!member) {
@@ -345,6 +353,9 @@ export class MemberService {
       existing = await memberRepository.findByFamilyAndId(resolvedFamilyId, memberId);
       if (!existing && familyId !== resolvedFamilyId && Types.ObjectId.isValid(familyId)) {
         existing = await memberRepository.findByFamilyAndId(familyId, memberId);
+      }
+      if (!existing) {
+        existing = await memberRepository.findById(memberId);
       }
     }
 
@@ -478,6 +489,11 @@ export class MemberService {
     }
     if (data.houseName !== undefined && typeof data.houseName === 'string') {
       data.houseName = data.houseName.trim();
+    }
+    if (data.profilePhoto !== undefined) {
+      data.profilePhoto = typeof data.profilePhoto === 'string' && data.profilePhoto.trim().length > 0
+        ? data.profilePhoto.trim()
+        : '';
     }
 
     // Recompute displayName if first or last name changed and displayName wasn't explicitly provided

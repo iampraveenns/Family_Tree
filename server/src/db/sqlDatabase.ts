@@ -8,6 +8,7 @@ export interface CustomerFamilyTreeRecord {
   customer_id: string;
   customer_name: string;
   customer_email: string;
+  customer_mobile?: string;
   admin_code: string;
   admin_email: string;
   admin_password_hash: string;
@@ -48,12 +49,13 @@ class SqlDatabase {
       this.db = new Database(this.dbPath);
       this.db.pragma('journal_mode = WAL');
 
-      // Create customers_family_trees table with customer_email and admin_code
+      // Create customers_family_trees table with customer_email, customer_mobile, and admin_code
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS customers_family_trees (
           customer_id TEXT PRIMARY KEY,
           customer_name TEXT NOT NULL,
           customer_email TEXT NOT NULL DEFAULT '',
+          customer_mobile TEXT NOT NULL DEFAULT '',
           admin_code TEXT NOT NULL DEFAULT '',
           admin_email TEXT NOT NULL,
           admin_password_hash TEXT NOT NULL,
@@ -122,6 +124,12 @@ class SqlDatabase {
           this.db.exec("ALTER TABLE customers_family_trees ADD COLUMN customer_email TEXT NOT NULL DEFAULT ''");
           this.db.exec("UPDATE customers_family_trees SET customer_email = admin_email WHERE customer_email = ''");
           logger.info('Migrated SQLite table: added customer_email column');
+        }
+
+        const hasCustomerMobile = columns.some((c) => c.name === 'customer_mobile');
+        if (!hasCustomerMobile && columns.length > 0) {
+          this.db.exec("ALTER TABLE customers_family_trees ADD COLUMN customer_mobile TEXT NOT NULL DEFAULT ''");
+          logger.info('Migrated SQLite table: added customer_mobile column');
         }
 
         // Create indexes after columns are guaranteed to exist
@@ -212,6 +220,23 @@ class SqlDatabase {
     }
   }
 
+  public getCustomerByAdminCode(adminCode: string): CustomerFamilyTreeRecord | null {
+    if (!this.db) return null;
+    try {
+      const raw = adminCode.trim();
+      const normalized = raw.toLowerCase();
+      const upper = raw.toUpperCase();
+      const stmt = this.db.prepare(
+        'SELECT * FROM customers_family_trees WHERE UPPER(admin_code) = ? OR LOWER(admin_code) = ?'
+      );
+      const row = stmt.get(upper, normalized);
+      return (row as CustomerFamilyTreeRecord) || null;
+    } catch (err) {
+      logger.error({ err, adminCode }, 'Error querying customer by admin code from SQL database');
+      return null;
+    }
+  }
+
   public getCustomerByEmail(identifier: string): CustomerFamilyTreeRecord | null {
     return this.getCustomerByAdminCodeOrEmail(identifier);
   }
@@ -291,10 +316,22 @@ class SqlDatabase {
     }
   }
 
+  public updateCustomerFamilyTreeId(customerId: string, familyTreeId: string): void {
+    if (!this.db) return;
+    try {
+      this.db.prepare(
+        'UPDATE customers_family_trees SET family_tree_id = ? WHERE customer_id = ?'
+      ).run(familyTreeId, customerId);
+    } catch (err) {
+      logger.error({ err, customerId, familyTreeId }, 'Error updating customer family_tree_id in SQL database');
+    }
+  }
+
   public createCustomer(data: {
     customer_id: string;
     customer_name: string;
     customer_email?: string;
+    customer_mobile?: string;
     admin_code?: string;
     admin_email?: string;
     admin_password_hash: string;
@@ -313,6 +350,7 @@ class SqlDatabase {
     const numMatch = data.customer_id.match(/\d+/);
     const adminCode = (data.admin_code && data.admin_code.trim()) || `ADM-${numMatch ? numMatch[0] : '1001'}`;
     const customerEmail = (data.customer_email && data.customer_email.trim().toLowerCase()) || '';
+    const customerMobile = (data.customer_mobile && data.customer_mobile.trim()) || '';
     const adminEmail = (data.admin_email && data.admin_email.trim().toLowerCase()) ||
       (customerEmail ? customerEmail : `${adminCode.toLowerCase()}@familyroots.heritage`);
 
@@ -321,6 +359,7 @@ class SqlDatabase {
         customer_id,
         customer_name,
         customer_email,
+        customer_mobile,
         admin_code,
         admin_email,
         admin_password_hash,
@@ -329,13 +368,14 @@ class SqlDatabase {
         family_tree_name,
         family_tree_id,
         created_time
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
       data.customer_id,
       data.customer_name.trim(),
       customerEmail,
+      customerMobile,
       adminCode.toUpperCase().trim(),
       adminEmail,
       data.admin_password_hash,
@@ -350,6 +390,7 @@ class SqlDatabase {
       customer_id: data.customer_id,
       customer_name: data.customer_name.trim(),
       customer_email: customerEmail,
+      customer_mobile: customerMobile,
       admin_code: adminCode.toUpperCase().trim(),
       admin_email: adminEmail,
       admin_password_hash: data.admin_password_hash,
@@ -373,6 +414,87 @@ class SqlDatabase {
       logger.error({ err, customerId }, 'Error deleting customer from SQL database');
       return false;
     }
+  }
+
+  public updateCustomerPasswords(
+    customerId: string,
+    updates: { adminPasswordHash?: string; viewerPasswordHash?: string }
+  ): boolean {
+    if (!this.db) return false;
+    try {
+      if (updates.adminPasswordHash && updates.viewerPasswordHash) {
+        this.db.prepare(
+          'UPDATE customers_family_trees SET admin_password_hash = ?, viewer_password_hash = ? WHERE customer_id = ?'
+        ).run(updates.adminPasswordHash, updates.viewerPasswordHash, customerId);
+      } else if (updates.adminPasswordHash) {
+        this.db.prepare(
+          'UPDATE customers_family_trees SET admin_password_hash = ? WHERE customer_id = ?'
+        ).run(updates.adminPasswordHash, customerId);
+      } else if (updates.viewerPasswordHash) {
+        this.db.prepare(
+          'UPDATE customers_family_trees SET viewer_password_hash = ? WHERE customer_id = ?'
+        ).run(updates.viewerPasswordHash, customerId);
+      }
+      return true;
+    } catch (err) {
+      logger.error({ err, customerId }, 'Error updating customer passwords in SQL database');
+      return false;
+    }
+  }
+
+  public updateCustomer(
+    customerId: string,
+    updates: {
+      customer_name: string;
+      customer_email: string;
+      customer_mobile: string;
+      admin_code: string;
+      admin_email: string;
+      admin_password_hash?: string;
+      viewer_login_code: string;
+      viewer_password_hash?: string;
+      family_tree_name: string;
+    }
+  ): CustomerFamilyTreeRecord | null {
+    if (!this.db) throw new Error('SQL Database is not connected');
+
+    const existing = this.getCustomerById(customerId);
+    if (!existing) return null;
+
+    const cleanName = updates.customer_name.trim();
+    const cleanEmail = updates.customer_email.trim().toLowerCase();
+    const cleanMobile = (updates.customer_mobile || '').trim();
+    const cleanAdminCode = updates.admin_code.trim().toUpperCase();
+    const cleanAdminEmail = (updates.admin_email || cleanEmail).trim().toLowerCase();
+    const cleanViewerCode = updates.viewer_login_code.trim().toUpperCase();
+    const cleanTreeName = updates.family_tree_name.trim();
+
+    this.db.prepare(`
+      UPDATE customers_family_trees
+      SET customer_name = ?,
+          customer_email = ?,
+          customer_mobile = ?,
+          admin_code = ?,
+          admin_email = ?,
+          admin_password_hash = COALESCE(?, admin_password_hash),
+          viewer_login_code = ?,
+          viewer_password_hash = COALESCE(?, viewer_password_hash),
+          family_tree_name = ?
+      WHERE customer_id = ?
+    `).run(
+      cleanName,
+      cleanEmail,
+      cleanMobile,
+      cleanAdminCode,
+      cleanAdminEmail,
+      updates.admin_password_hash || null,
+      cleanViewerCode,
+      updates.viewer_password_hash || null,
+      cleanTreeName,
+      customerId
+    );
+
+    return this.getCustomerById(customerId);
   }
 
   public getNextCustomerId(): string {

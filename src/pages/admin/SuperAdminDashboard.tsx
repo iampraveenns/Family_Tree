@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ShieldAlert,
@@ -21,13 +21,13 @@ import {
   Settings,
   Lock,
   Mail,
-  LogOut,
+  Phone,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { Modal } from '../../components/ui/Modal.tsx';
-import { authenticatedFetch, setAuthTokens } from '../../utils/api.ts';
+import { authenticatedFetch, setAuthTokens, getAuthToken } from '../../utils/api.ts';
 import { useToastStore } from '../../stores/useToastStore.ts';
 import { useFamilyStore } from '../../stores/useFamilyStore.ts';
 
@@ -35,6 +35,7 @@ export interface CustomerRecord {
   customer_id: string;
   customer_name: string;
   customer_email: string;
+  customer_mobile?: string;
   admin_code: string;
   admin_email: string;
   viewer_login_code: string;
@@ -57,15 +58,18 @@ export const SuperAdminDashboard: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Form states: dedicated Customer Email and alphanumeric Admin Code (e.g. ADM-1002)
+  // Form states: dedicated Customer Email, Customer Mobile, and alphanumeric Admin Code (e.g. ADM-1002)
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [customerIdInput, setCustomerIdInput] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
+  const [customerMobile, setCustomerMobile] = useState('');
   const [adminCode, setAdminCode] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [familyTreeName, setFamilyTreeName] = useState('');
   const [viewerLoginCode, setViewerLoginCode] = useState('');
   const [viewerPassword, setViewerPassword] = useState('');
+  const hasInitializedIdsRef = useRef(false);
 
   // Master Admin Account Settings states
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -75,6 +79,24 @@ export const SuperAdminDashboard: React.FC = () => {
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
+
+  const getNextSequentialCodes = (records: CustomerRecord[]) => {
+    const maxNum = records.reduce((max: number, c: CustomerRecord) => {
+      const idMatch = c.customer_id?.match(/\d+/);
+      const admMatch = c.admin_code?.match(/\d+/);
+      const viewMatch = c.viewer_login_code?.match(/\d+/);
+      const n1 = idMatch ? parseInt(idMatch[0], 10) : 0;
+      const n2 = admMatch ? parseInt(admMatch[0], 10) : 0;
+      const n3 = viewMatch ? parseInt(viewMatch[0], 10) : 0;
+      return Math.max(max, isNaN(n1) ? 0 : n1, isNaN(n2) ? 0 : n2, isNaN(n3) ? 0 : n3);
+    }, 1000);
+    const nextNum = maxNum + 1;
+    return {
+      customerId: `CUST-${nextNum}`,
+      adminCode: `ADM-${nextNum}`,
+      viewerCode: `VIEW-${nextNum}`,
+    };
+  };
 
   const fetchSuperAccount = async () => {
     try {
@@ -106,6 +128,7 @@ export const SuperAdminDashboard: React.FC = () => {
             customer_id: 'CUST-1001',
             customer_name: 'Kiran Pattara',
             customer_email: 'admin@pattara.heritage',
+            customer_mobile: '',
             admin_code: 'ADM-1001',
             admin_email: 'admin@pattara.heritage',
             viewer_login_code: 'VIEW-1001',
@@ -120,17 +143,14 @@ export const SuperAdminDashboard: React.FC = () => {
           setCustomers(json.data);
         }
 
-        const currentData = json.data.length > 0 ? json.data : [{ customer_id: 'CUST-1001' }];
-        // Auto-suggest next customer ID, Admin Code, and Viewer Code
-        if (!customerIdInput) {
-          const maxNum = currentData.reduce((max: number, c: CustomerRecord) => {
-            const m = c.customer_id?.match(/CUST-(\d+)/i);
-            return m ? Math.max(max, parseInt(m[1], 10)) : max;
-          }, 1000);
-          const nextId = `CUST-${maxNum + 1}`;
-          setCustomerIdInput(nextId);
-          setAdminCode(`ADM-${maxNum + 1}`);
-          setViewerLoginCode(`VIEW-${maxNum + 1}`);
+        const currentData = json.data.length > 0 ? json.data : [{ customer_id: 'CUST-1001' } as CustomerRecord];
+        // Auto-suggest next customer ID, Admin Code, and Viewer Code on initial load only
+        if (!hasInitializedIdsRef.current && !customerIdInput) {
+          hasInitializedIdsRef.current = true;
+          const nextCodes = getNextSequentialCodes(currentData);
+          setCustomerIdInput(nextCodes.customerId);
+          setAdminCode(nextCodes.adminCode);
+          setViewerLoginCode(nextCodes.viewerCode);
         }
       } else {
         if (customers.length === 0) {
@@ -172,9 +192,9 @@ export const SuperAdminDashboard: React.FC = () => {
 
   useEffect(() => {
     const role = typeof localStorage !== 'undefined' ? (localStorage.getItem('familyroots_user_role') || '').toUpperCase() : '';
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('familyroots_access_token') : null;
+    const token = typeof localStorage !== 'undefined' ? getAuthToken() : null;
     if (role !== 'SUPER_ADMIN' || !token) {
-      navigate('/auth/masterlogin', { replace: true });
+      navigate('/access/masteradmin', { replace: true });
       return;
     }
     fetchCustomers();
@@ -256,6 +276,11 @@ export const SuperAdminDashboard: React.FC = () => {
 
       const json = await res.json();
       if (res.ok && json.success && json.data?.accessToken) {
+        const effectiveFamilyId =
+          json.data?.familyTreeId ||
+          json.data?.customer?.family_tree_id ||
+          cust.family_tree_id;
+
         setAuthTokens(json.data.accessToken, json.data.refreshToken);
         localStorage.setItem(
           'familyroots_master_impersonation',
@@ -264,12 +289,12 @@ export const SuperAdminDashboard: React.FC = () => {
             customerId: cust.customer_id,
             customerName: cust.customer_name,
             familyTreeName: cust.family_tree_name,
-            familyTreeId: cust.family_tree_id,
+            familyTreeId: effectiveFamilyId,
           })
         );
 
-        if (cust.family_tree_id) {
-          await useFamilyStore.getState().setActiveFamilyId(cust.family_tree_id);
+        if (effectiveFamilyId) {
+          await useFamilyStore.getState().setActiveFamilyId(effectiveFamilyId);
         }
         await useFamilyStore.getState().fetchFamilyTree();
 
@@ -285,55 +310,159 @@ export const SuperAdminDashboard: React.FC = () => {
     }
   };
 
+  const handleSelectCustomer = (cust: CustomerRecord) => {
+    hasInitializedIdsRef.current = true;
+    setEditingCustomerId(cust.customer_id);
+    setCustomerIdInput(cust.customer_id);
+    setFamilyTreeName(cust.family_tree_name || '');
+    setCustomerName(cust.customer_name || '');
+    setCustomerEmail(cust.customer_email || cust.admin_email || '');
+    setCustomerMobile(cust.customer_mobile || '');
+    setAdminCode(
+      cust.admin_code ||
+        (cust.customer_id.startsWith('CUST-') ? `ADM-${cust.customer_id.slice(5)}` : 'ADM-1001')
+    );
+    setViewerLoginCode(cust.viewer_login_code || '');
+    setAdminPassword('');
+    setViewerPassword('');
+    setFormError(null);
+    setFormSuccess(null);
+  };
+
+  const handleNewCustomer = () => {
+    hasInitializedIdsRef.current = true;
+    const nextCodes = getNextSequentialCodes(customers);
+    setEditingCustomerId(null);
+    setCustomerIdInput(nextCodes.customerId);
+    setAdminCode(nextCodes.adminCode);
+    setViewerLoginCode(nextCodes.viewerCode);
+    setFamilyTreeName('');
+    setCustomerName('');
+    setCustomerEmail('');
+    setCustomerMobile('');
+    setAdminPassword('');
+    setViewerPassword('');
+    setFormError(null);
+    setFormSuccess(null);
+  };
+
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
     setFormSuccess(null);
+
+    const cleanMobile = customerMobile.trim();
+    const cleanAdminPassword = adminPassword.trim();
+    const cleanViewerPassword = viewerPassword.trim();
+
+    if (!editingCustomerId) {
+      if (!cleanMobile) {
+        setFormError('Customer Mobile Number is required.');
+        return;
+      }
+
+      if (!cleanAdminPassword) {
+        setFormError('Admin Password is required.');
+        return;
+      }
+
+      if (!cleanViewerPassword) {
+        setFormError('Viewer Password is required.');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     try {
-      const res = await authenticatedFetch('/api/super-admin/customers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customer_id: customerIdInput.trim() || undefined,
-          customer_name: customerName.trim(),
-          customer_email: customerEmail.trim().toLowerCase(),
-          admin_code: adminCode.trim().toUpperCase() || undefined,
-          admin_password: adminPassword.trim() || 'FamilyRoots#2026',
-          viewer_login_code: viewerLoginCode.trim() || undefined,
-          viewer_password: viewerPassword.trim() || 'FamilyRoots#2026',
-          family_tree_name: familyTreeName.trim(),
-        }),
-      });
+      if (editingCustomerId) {
+        const res = await authenticatedFetch(`/api/super-admin/customers/${encodeURIComponent(editingCustomerId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customer_name: customerName.trim(),
+            customer_email: customerEmail.trim().toLowerCase(),
+            customer_mobile: cleanMobile,
+            admin_code: adminCode.trim().toUpperCase() || undefined,
+            admin_password: cleanAdminPassword || undefined,
+            viewer_login_code: viewerLoginCode.trim().toUpperCase() || undefined,
+            viewer_password: cleanViewerPassword || undefined,
+            family_tree_name: familyTreeName.trim(),
+          }),
+        });
 
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error?.message || json.message || 'Failed to create customer');
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.error?.message || json.message || 'Failed to update customer');
+        }
+
+        const updatedRecord: CustomerRecord = json.data;
+        setCustomers((prev) =>
+          prev.map((c) => (c.customer_id === updatedRecord.customer_id ? updatedRecord : c))
+        );
+
+        setFormSuccess(
+          `Customer "${updatedRecord.customer_name}" (${updatedRecord.customer_id}) updated successfully in SQL database.`
+        );
+        success('Customer record updated in SQL database.');
+
+        // Retain updated values in the form until "+ New" is clicked
+        hasInitializedIdsRef.current = true;
+        setCustomerIdInput(updatedRecord.customer_id);
+        setFamilyTreeName(updatedRecord.family_tree_name);
+        setCustomerName(updatedRecord.customer_name);
+        setCustomerEmail(updatedRecord.customer_email || customerEmail.trim().toLowerCase());
+        setCustomerMobile(updatedRecord.customer_mobile ?? cleanMobile);
+        setAdminCode(updatedRecord.admin_code || adminCode.trim().toUpperCase());
+        setViewerLoginCode(updatedRecord.viewer_login_code);
+        setAdminPassword(cleanAdminPassword);
+        setViewerPassword(cleanViewerPassword);
+      } else {
+        const res = await authenticatedFetch('/api/super-admin/customers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customer_id: customerIdInput.trim() || undefined,
+            customer_name: customerName.trim(),
+            customer_email: customerEmail.trim().toLowerCase(),
+            customer_mobile: cleanMobile,
+            admin_code: adminCode.trim().toUpperCase() || undefined,
+            admin_password: cleanAdminPassword,
+            viewer_login_code: viewerLoginCode.trim() || undefined,
+            viewer_password: cleanViewerPassword,
+            family_tree_name: familyTreeName.trim(),
+          }),
+        });
+
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.error?.message || json.message || 'Failed to create customer');
+        }
+
+        const newRecord: CustomerRecord = json.data;
+        // Live state update: Immediately insert new record into table without reloading
+        setCustomers((prev) => [newRecord, ...prev]);
+
+        setFormSuccess(
+          `Customer "${newRecord.customer_name}" and Family Tree "${newRecord.family_tree_name}" registered successfully into SQL database with Admin Code ${newRecord.admin_code || adminCode} and Viewer Code ${newRecord.viewer_login_code}!`
+        );
+        success('Customer record inserted into SQL database.');
+
+        // Retain last added customer values in the form fields until "+ New" is clicked
+        hasInitializedIdsRef.current = true;
+        setEditingCustomerId(newRecord.customer_id);
+        setCustomerIdInput(newRecord.customer_id);
+        setFamilyTreeName(newRecord.family_tree_name);
+        setCustomerName(newRecord.customer_name);
+        setCustomerEmail(newRecord.customer_email || customerEmail.trim().toLowerCase());
+        setCustomerMobile(newRecord.customer_mobile || cleanMobile);
+        setAdminCode(newRecord.admin_code || adminCode.trim().toUpperCase());
+        setAdminPassword(cleanAdminPassword);
+        setViewerLoginCode(newRecord.viewer_login_code);
+        setViewerPassword(cleanViewerPassword);
       }
-
-      const newRecord: CustomerRecord = json.data;
-      // Live state update: Immediately insert new record into table without reloading
-      setCustomers((prev) => [newRecord, ...prev]);
-
-      setFormSuccess(
-        `Customer "${newRecord.customer_name}" and Family Tree "${newRecord.family_tree_name}" registered successfully into SQL database with Admin Code ${newRecord.admin_code || adminCode} and Viewer Code ${newRecord.viewer_login_code}!`
-      );
-      success('Customer record inserted into SQL database.');
-
-      // Reset form and compute next IDs
-      const nextNumMatch = newRecord.customer_id.match(/\d+/);
-      const nextNum = nextNumMatch ? parseInt(nextNumMatch[0], 10) + 1 : 1002;
-      setCustomerIdInput(`CUST-${nextNum}`);
-      setAdminCode(`ADM-${nextNum}`);
-      setViewerLoginCode(`VIEW-${nextNum}`);
-      setCustomerName('');
-      setCustomerEmail('');
-      setAdminPassword('');
-      setViewerPassword('');
-      setFamilyTreeName('');
     } catch (err: any) {
-      setFormError(err.message || 'An error occurred creating customer.');
+      setFormError(err.message || 'An error occurred saving customer.');
     } finally {
       setIsSubmitting(false);
     }
@@ -350,7 +479,21 @@ export const SuperAdminDashboard: React.FC = () => {
       });
       const json = await res.json();
       if (res.ok && json.success) {
-        setCustomers((prev) => prev.filter((c) => c.customer_id !== id));
+        const remaining = customers.filter((c) => c.customer_id !== id);
+        setCustomers(remaining);
+        if (editingCustomerId === id) {
+          setEditingCustomerId(null);
+          const nextCodes = getNextSequentialCodes(remaining);
+          setCustomerIdInput(nextCodes.customerId);
+          setAdminCode(nextCodes.adminCode);
+          setViewerLoginCode(nextCodes.viewerCode);
+          setFamilyTreeName('');
+          setCustomerName('');
+          setCustomerEmail('');
+          setCustomerMobile('');
+          setAdminPassword('');
+          setViewerPassword('');
+        }
         success(`Customer ${id} removed from SQL database.`);
       } else {
         toastError(json.error?.message || 'Failed to delete customer record.');
@@ -361,7 +504,8 @@ export const SuperAdminDashboard: React.FC = () => {
   };
 
   const handleCopyCredentials = (c: CustomerRecord) => {
-    const text = `Customer: ${c.customer_name} (${c.customer_email || c.admin_email}) | Admin Code: ${c.admin_code || 'ADM-1001'} | Viewer Code: ${c.viewer_login_code} | Tree: ${c.family_tree_name}`;
+    const mobilePart = c.customer_mobile ? ` | Mobile: ${c.customer_mobile}` : '';
+    const text = `Customer: ${c.customer_name} (${c.customer_email || c.admin_email}${mobilePart}) | Admin Code: ${c.admin_code || 'ADM-1001'} | Viewer Code: ${c.viewer_login_code} | Tree: ${c.family_tree_name}`;
     navigator.clipboard.writeText(text);
     setCopiedId(c.customer_id);
     setTimeout(() => setCopiedId(null), 2500);
@@ -372,6 +516,7 @@ export const SuperAdminDashboard: React.FC = () => {
       c.customer_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       c.customer_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (c.customer_email && c.customer_email.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (c.customer_mobile && c.customer_mobile.toLowerCase().includes(searchQuery.toLowerCase())) ||
       (c.admin_code && c.admin_code.toLowerCase().includes(searchQuery.toLowerCase())) ||
       c.admin_email.toLowerCase().includes(searchQuery.toLowerCase()) ||
       c.family_tree_name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -425,27 +570,11 @@ export const SuperAdminDashboard: React.FC = () => {
             >
               Refresh
             </Button>
-
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                localStorage.removeItem('familyroots_access_token');
-                localStorage.removeItem('familyroots_refresh_token');
-                localStorage.removeItem('familyroots_user_role');
-                localStorage.removeItem('familyroots_master_impersonation');
-                navigate('/auth/masterlogin');
-              }}
-              leftIcon={<LogOut className="w-3.5 h-3.5 text-rose-600" />}
-              className="border-rose-200 text-rose-700 hover:bg-rose-50 font-bold"
-            >
-              Sign Out
-            </Button>
           </div>
         </div>
 
         {/* Quick Stats Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Card className="p-4 bg-white border border-[#CBD5E1] rounded-2xl shadow-xs">
             <div className="flex items-center justify-between">
               <div>
@@ -483,21 +612,6 @@ export const SuperAdminDashboard: React.FC = () => {
               </div>
             </div>
           </Card>
-
-          <Card className="p-4 bg-white border border-[#CBD5E1] rounded-2xl shadow-xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-black text-slate-800 uppercase tracking-wider">Active Role</div>
-                <div className="text-sm font-black text-indigo-700 mt-1 flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-indigo-600" />
-                  <span>SUPER_ADMIN</span>
-                </div>
-              </div>
-              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-                <KeyRound className="w-5 h-5" />
-              </div>
-            </div>
-          </Card>
         </div>
 
         {/* Synchronized 2-Section Layout: Section 1 (Form) + Section 2 (Live Table) */}
@@ -505,13 +619,21 @@ export const SuperAdminDashboard: React.FC = () => {
           {/* SECTION 1: Create Customer / Family Tree Form */}
           <div className="lg:col-span-5">
             <Card className="p-5 sm:p-6 bg-white border border-[#CBD5E1] shadow-md rounded-3xl sticky top-4">
-              <div className="flex items-center gap-2 pb-4 mb-4 border-b border-[#F1F5F9]">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
-                  <UserPlus className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-black text-[#0F172A]">Create Customer / Family Tree</h2>
-                  <p className="text-[11px] text-slate-600 font-medium">Insert record into SQL database & provision tree</p>
+              <div className="flex items-center justify-between gap-2 pb-4 mb-4 border-b border-[#F1F5F9]">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-black text-[#0F172A]">
+                      {editingCustomerId ? `Edit Customer (${editingCustomerId})` : 'Create Customer / Family Tree'}
+                    </h2>
+                    <p className="text-[11px] text-slate-600 font-medium">
+                      {editingCustomerId
+                        ? 'Update existing SQL record or click "+ New" for next sequential entry'
+                        : 'Insert record into SQL database & provision tree'}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -537,6 +659,8 @@ export const SuperAdminDashboard: React.FC = () => {
                     value={customerIdInput}
                     onChange={(e) => handleCustomerIdChange(e.target.value)}
                     placeholder="e.g. CUST-1003"
+                    readOnly={!!editingCustomerId}
+                    className={editingCustomerId ? 'bg-slate-50 text-slate-600' : ''}
                     required
                   />
                   <Input
@@ -568,6 +692,17 @@ export const SuperAdminDashboard: React.FC = () => {
                   required
                 />
 
+                {/* 4. Customer Mobile Number */}
+                <Input
+                  label={editingCustomerId ? '5. Customer Mobile Number' : '5. Customer Mobile Number *'}
+                  type="tel"
+                  value={customerMobile}
+                  onChange={(e) => setCustomerMobile(e.target.value)}
+                  placeholder="e.g. +91 98765 43210"
+                  leftIcon={<Phone className="w-3.5 h-3.5 text-slate-400" />}
+                  required={!editingCustomerId}
+                />
+
                 {/* Admin Credentials Group - Alphanumeric Admin Code like ADM-1002 */}
                 <div className="p-3 rounded-2xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
                   <div className="text-[11px] font-bold text-indigo-900 flex items-center gap-1.5">
@@ -576,7 +711,7 @@ export const SuperAdminDashboard: React.FC = () => {
                   </div>
                   {/* Admin Code */}
                   <Input
-                    label="5. Admin Code *"
+                    label="6. Admin Code *"
                     type="text"
                     value={adminCode}
                     onChange={(e) => setAdminCode(e.target.value.toUpperCase())}
@@ -586,11 +721,12 @@ export const SuperAdminDashboard: React.FC = () => {
                   />
                   {/* Admin Password */}
                   <Input
-                    label="6. Admin Password *"
+                    label={editingCustomerId ? '7. Admin Password (leave blank to keep current)' : '7. Admin Password *'}
                     type="text"
                     value={adminPassword}
                     onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="Leave empty for FamilyRoots#2026"
+                    placeholder="Set Admin Password"
+                    required={!editingCustomerId}
                   />
                 </div>
 
@@ -602,7 +738,7 @@ export const SuperAdminDashboard: React.FC = () => {
                   </div>
                   {/* Viewer Login Code */}
                   <Input
-                    label="7. Viewer Login Code *"
+                    label="8. Viewer Login Code *"
                     value={viewerLoginCode}
                     onChange={(e) => setViewerLoginCode(e.target.value.toUpperCase())}
                     placeholder="e.g. VIEW-1003"
@@ -611,21 +747,33 @@ export const SuperAdminDashboard: React.FC = () => {
                   />
                   {/* Viewer Password */}
                   <Input
-                    label="8. Viewer Password *"
+                    label={editingCustomerId ? '9. Viewer Password (leave blank to keep current)' : '9. Viewer Password *'}
                     type="text"
                     value={viewerPassword}
                     onChange={(e) => setViewerPassword(e.target.value)}
-                    placeholder="Leave empty for FamilyRoots#2026"
+                    placeholder="Set Viewer Password"
+                    required={!editingCustomerId}
                   />
                 </div>
 
-                <Button
-                  type="submit"
-                  isLoading={isSubmitting}
-                  className="w-full mt-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white py-2.5 font-bold shadow-xs cursor-pointer"
-                >
-                  Insert Record & Provision Tree
-                </Button>
+                <div className="flex items-center gap-2.5 mt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleNewCustomer}
+                    disabled={isSubmitting}
+                    className="shrink-0 border-slate-300 text-slate-800 hover:bg-slate-100 py-2.5 px-4 font-bold cursor-pointer"
+                  >
+                    + New
+                  </Button>
+                  <Button
+                    type="submit"
+                    isLoading={isSubmitting}
+                    className="flex-1 bg-[#2563EB] hover:bg-[#1D4ED8] text-white py-2.5 font-bold shadow-xs cursor-pointer"
+                  >
+                    {editingCustomerId ? 'Update Customer Record' : 'Insert Record & Provision Tree'}
+                  </Button>
+                </div>
               </form>
             </Card>
           </div>
@@ -662,6 +810,7 @@ export const SuperAdminDashboard: React.FC = () => {
                     <tr className="border-b border-[#CBD5E1] bg-slate-100 text-[11px] font-black text-slate-900 uppercase tracking-wider">
                       <th className="py-3 px-3.5">Customer ID</th>
                       <th className="py-3 px-3.5">Customer & Email</th>
+                      <th className="py-3 px-3.5">Mobile Number</th>
                       <th className="py-3 px-3.5">Admin Code</th>
                       <th className="py-3 px-3.5">Viewer Code</th>
                       <th className="py-3 px-3.5">Family Tree</th>
@@ -672,94 +821,129 @@ export const SuperAdminDashboard: React.FC = () => {
                   <tbody className="divide-y divide-[#F1F5F9]">
                     {isLoading ? (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-400">
+                        <td colSpan={8} className="py-8 text-center text-slate-400">
                           <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-blue-500" />
                           <span>Querying SQL database records...</span>
                         </td>
                       </tr>
                     ) : filteredCustomers.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-400">
+                        <td colSpan={8} className="py-8 text-center text-slate-400">
                           No customer records found matching your filter.
                         </td>
                       </tr>
                     ) : (
-                      filteredCustomers.map((cust) => (
-                        <tr key={cust.customer_id} className="hover:bg-blue-50/30 transition-colors">
-                          <td className="py-3 px-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            <span className="px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-200 text-[#2563EB]">
-                              {cust.customer_id}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3.5">
-                            <div className="font-bold text-[#0F172A]">{cust.customer_name}</div>
-                            <div className="text-[11px] text-slate-700 truncate flex items-center gap-1 mt-0.5 font-medium">
-                              <Mail className="w-3 h-3 text-slate-500 shrink-0" />
-                              <span>{cust.customer_email || cust.admin_email}</span>
-                            </div>
-                          </td>
-                          <td className="py-3 px-3.5 font-mono text-[11px] whitespace-nowrap">
-                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-300 text-indigo-900 font-bold">
-                              {cust.admin_code || (cust.customer_id.startsWith('CUST-') ? `ADM-${cust.customer_id.slice(5)}` : 'ADM-1001')}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3.5 font-mono text-[11px] text-slate-800 whitespace-nowrap">
-                            <span className="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-300 text-sky-900 font-bold">
-                              {cust.viewer_login_code}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3.5">
-                            <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                              <GitFork className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                              <span className="truncate">{cust.family_tree_name}</span>
-                            </div>
-                            <div className="text-[11px] text-slate-600 mt-0.5 font-medium">
-                              {cust.member_count ?? 0} {cust.member_count === 1 ? 'relative' : 'relatives'}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3.5 text-slate-700 whitespace-nowrap text-[11px] font-medium">
-                            <div className="flex items-center gap-1">
-                              <Clock className="w-3 h-3 text-slate-500" />
-                              <span>{new Date(cust.created_time).toLocaleDateString()}</span>
-                            </div>
-                          </td>
-                          <td className="py-3 px-3.5 text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end gap-1.5">
-                              {/* View Family Tree Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleViewFamilyTree(cust)}
-                                title="Inspect and view this family tree instance as Master Admin"
-                                className="px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                      filteredCustomers.map((cust) => {
+                        const isSelected = editingCustomerId === cust.customer_id;
+                        return (
+                          <tr
+                            key={cust.customer_id}
+                            onClick={() => handleSelectCustomer(cust)}
+                            title="Click row to load record into form"
+                            className={`transition-colors cursor-pointer ${
+                              isSelected ? 'bg-blue-50/80' : 'hover:bg-blue-50/30'
+                            }`}
+                          >
+                            <td className="py-3 px-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-lg border ${
+                                  isSelected
+                                    ? 'bg-blue-600 border-blue-700 text-white'
+                                    : 'bg-blue-50 border-blue-200 text-[#2563EB]'
+                                }`}
                               >
-                                <GitFork className="w-3.5 h-3.5 text-white" />
-                                <span>View Tree</span>
-                              </button>
+                                {cust.customer_id}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3.5">
+                              <div className="font-bold text-[#0F172A]">{cust.customer_name}</div>
+                              <div className="text-[11px] text-slate-700 truncate flex items-center gap-1 mt-0.5 font-medium">
+                                <Mail className="w-3 h-3 text-slate-500 shrink-0" />
+                                <span>{cust.customer_email || cust.admin_email}</span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-3.5 whitespace-nowrap">
+                              {cust.customer_mobile ? (
+                                <div className="text-[11px] text-slate-800 flex items-center gap-1 font-semibold">
+                                  <Phone className="w-3 h-3 text-slate-500 shrink-0" />
+                                  <span>{cust.customer_mobile}</span>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 font-medium">—</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3.5 font-mono text-[11px] whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-300 text-indigo-900 font-bold">
+                                {cust.admin_code || (cust.customer_id.startsWith('CUST-') ? `ADM-${cust.customer_id.slice(5)}` : 'ADM-1001')}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3.5 font-mono text-[11px] text-slate-800 whitespace-nowrap">
+                              <span className="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-300 text-sky-900 font-bold">
+                                {cust.viewer_login_code}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3.5">
+                              <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                <GitFork className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                <span className="truncate">{cust.family_tree_name}</span>
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-0.5 font-medium">
+                                {cust.member_count ?? 0} {cust.member_count === 1 ? 'relative' : 'relatives'}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3.5 text-slate-700 whitespace-nowrap text-[11px] font-medium">
+                              <div className="flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-slate-500" />
+                                <span>{new Date(cust.created_time).toLocaleDateString()}</span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {/* View Family Tree Button */}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleViewFamilyTree(cust);
+                                  }}
+                                  title="Inspect and view this family tree instance as Master Admin"
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                                >
+                                  <GitFork className="w-3.5 h-3.5 text-white" />
+                                  <span>View Tree</span>
+                                </button>
 
-                              <button
-                                type="button"
-                                onClick={() => handleCopyCredentials(cust)}
-                                title="Copy Credentials"
-                                className="p-1.5 rounded-lg text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 border border-slate-300 transition-colors cursor-pointer"
-                              >
-                                {copiedId === cust.customer_id ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                ) : (
-                                  <Copy className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCustomer(cust.customer_id, cust.customer_name)}
-                                title="Delete Customer Record from SQL Database"
-                                className="p-1.5 rounded-lg text-slate-600 hover:text-red-700 hover:bg-red-50 border border-slate-300 transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCopyCredentials(cust);
+                                  }}
+                                  title="Copy Credentials"
+                                  className="p-1.5 rounded-lg text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 border border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  {copiedId === cust.customer_id ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteCustomer(cust.customer_id, cust.customer_name);
+                                  }}
+                                  title="Delete Customer Record from SQL Database"
+                                  className="p-1.5 rounded-lg text-slate-600 hover:text-red-700 hover:bg-red-50 border border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

@@ -193,6 +193,33 @@ export class RelationshipService {
         });
       }
 
+      // Phase: The child's DOB must be greater than the spouse marriage date (DOM)
+      const rawParentDom =
+        parentSpouse.marriageDate ||
+        (parentSpouse as any).metadata?.marriageDate ||
+        (sourceMember as any).dateOfMarriage ||
+        (sourceMember as any).marriageDate ||
+        (spousePartner ? (spousePartner as any).dateOfMarriage || (spousePartner as any).marriageDate : null);
+      if (rawParentDom && targetMember.dateOfBirth) {
+        const cleanParentDom = rawParentDom.includes('T')
+          ? rawParentDom.split('T')[0]
+          : /^\d{4}$/.test(rawParentDom)
+          ? `${rawParentDom}-01-01`
+          : rawParentDom.slice(0, 10);
+        const cleanChildDob = targetMember.dateOfBirth.includes('T')
+          ? targetMember.dateOfBirth.split('T')[0]
+          : /^\d{4}$/.test(targetMember.dateOfBirth)
+          ? `${targetMember.dateOfBirth}-01-01`
+          : targetMember.dateOfBirth.slice(0, 10);
+
+        if (cleanChildDob <= cleanParentDom) {
+          throw new ValidationError(
+            `Child's Date of Birth (${cleanChildDob}) must be greater than the parents' Marriage Date (${cleanParentDom}).`,
+            { code: ErrorCode.INVALID_RELATIONSHIP }
+          );
+        }
+      }
+
       // Direct mutual parenting check: Cannot be parent of someone who is already your parent
       const mutualParent = await relationshipRepository.findExact(
         familyId,
@@ -246,6 +273,33 @@ export class RelationshipService {
         throw new ValidationError('Cannot add child: spouse is deceased.', {
           code: ErrorCode.INVALID_RELATIONSHIP,
         });
+      }
+
+      // Phase: The child's DOB must be greater than the spouse marriage date (DOM)
+      const rawParentDom =
+        parentSpouse.marriageDate ||
+        (parentSpouse as any).metadata?.marriageDate ||
+        (targetMember as any).dateOfMarriage ||
+        (targetMember as any).marriageDate ||
+        (spousePartner ? (spousePartner as any).dateOfMarriage || (spousePartner as any).marriageDate : null);
+      if (rawParentDom && sourceMember.dateOfBirth) {
+        const cleanParentDom = rawParentDom.includes('T')
+          ? rawParentDom.split('T')[0]
+          : /^\d{4}$/.test(rawParentDom)
+          ? `${rawParentDom}-01-01`
+          : rawParentDom.slice(0, 10);
+        const cleanChildDob = sourceMember.dateOfBirth.includes('T')
+          ? sourceMember.dateOfBirth.split('T')[0]
+          : /^\d{4}$/.test(sourceMember.dateOfBirth)
+          ? `${sourceMember.dateOfBirth}-01-01`
+          : sourceMember.dateOfBirth.slice(0, 10);
+
+        if (cleanChildDob <= cleanParentDom) {
+          throw new ValidationError(
+            `Child's Date of Birth (${cleanChildDob}) must be greater than the parents' Marriage Date (${cleanParentDom}).`,
+            { code: ErrorCode.INVALID_RELATIONSHIP }
+          );
+        }
       }
 
       const mutualParent = await relationshipRepository.findExact(

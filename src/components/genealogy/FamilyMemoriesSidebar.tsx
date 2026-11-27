@@ -393,40 +393,30 @@ export const FamilyMemoriesSidebar: React.FC<FamilyMemoriesSidebarProps> = ({
                 <div
                   key={memory.id}
                   data-testid={`memory-card-${memory.id}`}
-                  className="bg-white rounded-2xl border border-[#CBD5E1] shadow-2xs hover:shadow-md transition-all overflow-hidden group/card"
+                  className="bg-[#FFF8D6] rounded-2xl border border-[#F5E7A3] text-[#263449] shadow-2xs hover:shadow-md transition-all overflow-hidden group/card"
                 >
                   {/* 1. TOP OF POST: Author who added the post (Above media, date, and location) */}
                   <div
                     data-testid={`memory-author-${memory.id}`}
-                    className="flex items-center justify-between p-3 border-b border-slate-100 bg-slate-50/70"
+                    className="flex items-center justify-between p-3.5 border-b border-[#F5E7A3] bg-[#FFF8D6]"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       <MemberAvatar
                         member={authorMember || ({ firstName: authorName.split(' ')[0] || 'F', lastName: authorName.split(' ')[1] || 'M' } as any)}
                         src={authorPhoto || authorMember?.profilePhoto}
                         gender={authorMember?.gender}
                         size="sm"
-                        className="w-7 h-7 ring-1.5 ring-blue-500/20 shrink-0"
+                        className="w-9 h-9 ring-2 ring-[#F5E7A3] shrink-0"
                       />
                       <div className="flex flex-col min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-[#0F172A] truncate">
-                            {authorName}
-                          </span>
-                          {authorMember?.branchName && (
-                            <span className="text-[10px] text-slate-500 truncate">
-                              • {authorMember.branchName}
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10px] text-blue-600 font-medium leading-none">
+                        <span className="text-xs font-bold text-[#263449] truncate">
+                          {authorName}
+                        </span>
+                        <span className="text-[11px] text-[#263449]/70 font-medium leading-tight">
                           {`Added by ${authorName}`}
                         </span>
                       </div>
                     </div>
-                    <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60">
-                      Author
-                    </span>
                   </div>
 
                   {/* Media Preview Slot */}
@@ -521,8 +511,8 @@ export const FamilyMemoriesSidebar: React.FC<FamilyMemoriesSidebarProps> = ({
 
                     {/* Tagged Relatives */}
                     {taggedMembers.length > 0 && (
-                      <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5">
-                        <span className="text-[10px] font-semibold text-[#64748B] flex items-center gap-1">
+                      <div className="pt-2 border-t border-[#F5E7A3] flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold text-[#263449]/70 flex items-center gap-1">
                           <span>Tagged in tree:</span>
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -532,7 +522,7 @@ export const FamilyMemoriesSidebar: React.FC<FamilyMemoriesSidebarProps> = ({
                               type="button"
                               onClick={() => onSelectMember?.(rel)}
                               title={`Focus on ${rel.displayName || `${rel.firstName} ${rel.lastName}`} on the family tree`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50/80 hover:bg-blue-100/90 text-[#1D4ED8] text-[11px] font-medium transition-colors cursor-pointer border border-blue-200 shadow-2xs"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 hover:bg-[#FFF8D6] text-[#263449] text-[11px] font-medium transition-colors cursor-pointer border border-[#F5E7A3] shadow-2xs"
                             >
                               <MemberAvatar
                                 member={rel}

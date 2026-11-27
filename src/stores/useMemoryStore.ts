@@ -382,6 +382,8 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
           createdMemory.coverMedia = uploadResult;
           createdMemory.coverMediaId = uploadResult.id;
           createdMemory.media = [uploadResult];
+        } else {
+          console.warn('Media upload did not return asset for memory', createdMemory.id);
         }
         set({ isUploading: false });
       }
@@ -391,11 +393,21 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
         await get().addMemoryToCollection(familyId, collectionId, createdMemory.id);
       }
 
-      // Refresh memories and stats
-      await get().fetchMemories(familyId);
-      await get().fetchStats(familyId);
-      await get().fetchCollections(familyId);
-      set({ isLoading: false, isCreateModalOpen: false });
+      // Optimistically insert createdMemory into local store immediately
+      const existingList = get().memories;
+      set({
+        memories: [createdMemory, ...existingList.filter((m) => m.id !== createdMemory.id)],
+        isLoading: false,
+        isCreateModalOpen: false,
+      });
+
+      // Synchronize in the background concurrently
+      Promise.all([
+        get().fetchMemories(familyId),
+        get().fetchStats(familyId),
+        collectionId ? get().fetchCollections(familyId) : Promise.resolve(),
+      ]).catch(() => {});
+
       return createdMemory;
     } catch (err: any) {
       set({ error: err.message || 'Error creating memory', isLoading: false, isUploading: false });
@@ -433,11 +445,15 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
           });
         }
         return mediaAsset;
+      } else {
+        const errMsg = res.error?.message || res.message || 'Failed to upload media asset';
+        set({ error: errMsg });
+        throw new Error(errMsg);
       }
     } catch (err: any) {
       set({ error: err.message || 'Failed to upload media asset' });
+      return null;
     }
-    return null;
   },
 
   updateMemory: async (familyId, memoryId, updates) => {

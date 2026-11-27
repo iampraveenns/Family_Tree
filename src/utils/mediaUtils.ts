@@ -91,6 +91,69 @@ export function resolveMediaStreamUrl(media?: any, fallbackMediaId?: any, isVide
 }
 
 /**
+ * Checks whether a URL points directly to a video file or video data stream.
+ */
+export function isLikelyVideoUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const clean = url.split('#')[0].split('?')[0].toLowerCase();
+  return (
+    clean.startsWith('data:video/') ||
+    /\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(clean)
+  );
+}
+
+/**
+ * Returns the best image poster/thumbnail URL for a memory item.
+ * Never returns a raw video stream URL so <img> and <video poster> never fail trying to decode a video.
+ */
+export function getMemoryPosterImageUrl(memory: Memory | any): string | null {
+  if (!memory) return null;
+
+  const videoUrl = getMemoryVideoUrl(memory);
+
+  const isValidImageCandidate = (url?: string | null): url is string => {
+    if (!url || typeof url !== 'string') return false;
+    if (url.includes('unsplash.com')) return false;
+    if (isLikelyVideoUrl(url)) return false;
+    if (videoUrl && url.split('#')[0] === videoUrl.split('#')[0]) return false;
+    return true;
+  };
+
+  if (isValidImageCandidate(memory.thumbnailUrl)) {
+    return memory.thumbnailUrl;
+  }
+
+  if (isValidImageCandidate(memory.coverMediaUrl)) {
+    return memory.coverMediaUrl;
+  }
+
+  if (memory.coverMedia && typeof memory.coverMedia === 'object') {
+    if (isValidImageCandidate(memory.coverMedia.thumbnailUrl)) {
+      return memory.coverMedia.thumbnailUrl;
+    }
+    if (memory.coverMedia.mimeType?.startsWith('image/')) {
+      const url = resolveMediaStreamUrl(memory.coverMedia, undefined, false);
+      if (isValidImageCandidate(url)) return url;
+    }
+  }
+
+  if (Array.isArray(memory.media)) {
+    for (const item of memory.media) {
+      if (!item) continue;
+      if (isValidImageCandidate(item.thumbnailUrl)) {
+        return item.thumbnailUrl;
+      }
+      if (item.mimeType?.startsWith('image/')) {
+        const url = resolveMediaStreamUrl(item, undefined, false);
+        if (isValidImageCandidate(url)) return url;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Returns the best image cover URL for a memory item.
  */
 export function getMemoryCoverUrl(memory: Memory | any): string | null {

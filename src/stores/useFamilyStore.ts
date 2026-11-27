@@ -451,8 +451,9 @@ export const useFamilyStore = create<FamilyState>((set, get) => ({
             branchId: primaryBranchId,
             branchName: branchName,
             memoryCount: 0,
-            profilePhoto: m.profilePhoto,
-            avatar: m.profilePhoto,
+            profilePhoto: m.profilePhoto || '',
+            avatar: m.profilePhoto || '',
+            profileImageUrl: m.profilePhoto || '',
           };
         }
       );

@@ -5,7 +5,6 @@ import { Modal } from '../ui/Modal.tsx';
 import { Input } from '../ui/Input.tsx';
 import { MemberAvatar } from '../ui/MemberAvatar.tsx';
 import { FamilyMember, FamilyBranch } from '../../types/index.ts';
-import { ALL_NODE_COLOR_PALETTES } from '../../constants/nodeColors.ts';
 
 export interface MemberFormData {
   firstName: string;
@@ -44,6 +43,7 @@ export interface AddMemberModalProps {
   editMember?: FamilyMember | null;
   existingMarriageDate?: string | null;
   hasSpouse?: boolean;
+  referenceMemberSpouseMarriageDate?: string | null;
   onEditSubmit?: (memberId: string, data: Partial<MemberFormData>) => Promise<void>;
   isFullscreen?: boolean;
   onRestoreFullscreen?: () => void;
@@ -77,6 +77,7 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
   editMember = null,
   existingMarriageDate = null,
   hasSpouse = false,
+  referenceMemberSpouseMarriageDate = null,
   onEditSubmit,
   isFullscreen = false,
   onRestoreFullscreen,
@@ -146,15 +147,42 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
       setFormError('Please select a valid image file (JPG, PNG, WebP).');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setFormError('Image file size exceeds the 5MB limit.');
-      return;
-    }
     setFormError(null);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setPhotoUrl(reader.result);
+        const dataUrl = reader.result;
+        // If image is larger than 2MB dataURL, downscale smoothly on client canvas
+        if (dataUrl.length > 2 * 1024 * 1024) {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxDim = 1600;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, w, h);
+              setPhotoUrl(canvas.toDataURL('image/jpeg', 0.85));
+            } else {
+              setPhotoUrl(dataUrl);
+            }
+          };
+          img.src = dataUrl;
+        } else {
+          setPhotoUrl(dataUrl);
+        }
       }
     };
     reader.readAsDataURL(file);
@@ -336,6 +364,25 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
       }
       if (isReferenceMemberSpouseDeceased) {
         setFormError(`Cannot add child: spouse of ${referenceMember.firstName} is deceased.`);
+        return;
+      }
+
+      // 3. Child DOB must be greater than their parents' marriage date (DOM)
+      const rawMarriageDate =
+        referenceMemberSpouseMarriageDate ||
+        (referenceMember as any).dateOfMarriage ||
+        (referenceMember as any).marriageDate ||
+        '';
+      const cleanParentDom = rawMarriageDate.includes('T')
+        ? rawMarriageDate.split('T')[0]
+        : /^\d{4}$/.test(rawMarriageDate)
+        ? `${rawMarriageDate}-01-01`
+        : rawMarriageDate.slice(0, 10);
+
+      if (cleanParentDom && cleanDob <= cleanParentDom) {
+        setFormError(
+          `Child's Date of Birth (${cleanDob}) must be greater than the parents' Marriage Date (${cleanParentDom}).`
+        );
         return;
       }
     }
@@ -608,13 +655,18 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                 Click to upload or drag and drop
               </p>
               <p className="text-[10px] text-[#94A3B8]">
-                JPG, PNG • Max 5MB
+                JPG, PNG, WebP (auto-compressed)
               </p>
 
               {photoUrl && (
                 <button
                   type="button"
-                  onClick={() => setPhotoUrl('')}
+                  onClick={() => {
+                    setPhotoUrl('');
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                    }
+                  }}
                   className="mt-2 text-[10.5px] text-red-600 hover:text-red-700 hover:underline font-medium cursor-pointer"
                 >
                   Remove photo
@@ -764,45 +816,6 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                         onChange={(e) => setBiography(e.target.value)}
                         className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs sm:text-sm text-[#0F172A] focus:ring-2 focus:ring-[#BFDBFE] focus:border-[#2563EB] focus:outline-hidden resize-none transition-all placeholder-[#94A3B8]"
                       />
-                    </div>
-
-                    {/* Node Color Theme Selection */}
-                    <div>
-                      <label className="text-xs font-semibold text-[#334155] mb-1.5 block">
-                        Node Color Theme (Pastel)
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {ALL_NODE_COLOR_PALETTES.map((palette) => (
-                          <button
-                            key={palette.id}
-                            type="button"
-                            onClick={() => setNodeColor(palette.id)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-all cursor-pointer ${
-                              nodeColor === palette.id
-                                ? 'ring-2 ring-[#2563EB] ring-offset-1 shadow-xs font-semibold'
-                                : 'hover:scale-102 hover:shadow-2xs opacity-90'
-                            }`}
-                            style={{
-                              backgroundColor: palette.background,
-                              borderColor: palette.border,
-                              color: palette.text,
-                            }}
-                            title={palette.name}
-                          >
-                            <span
-                              className="w-3 h-3 rounded-full border shrink-0"
-                              style={{
-                                backgroundColor: palette.accent,
-                                borderColor: palette.border,
-                              }}
-                            />
-                            <span>{palette.name}</span>
-                            {nodeColor === palette.id && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#2563EB] ml-0.5" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                   </motion.div>
                 )}
@@ -987,8 +1000,22 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                 <span>{photoUrl ? 'Replace Photo' : 'Upload Photo'}</span>
               </button>
               <p className="text-[10px] text-[#64748B] mt-1">
-                Click or drag and drop • JPG, PNG Max 5MB
+                Click or drag and drop • JPG, PNG, WebP (auto-compressed)
               </p>
+              {photoUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotoUrl('');
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                    }
+                  }}
+                  className="mt-1.5 text-[10.5px] text-red-600 hover:text-red-700 hover:underline font-medium cursor-pointer"
+                >
+                  Remove photo
+                </button>
+              )}
             </div>
 
             {/* First Name + Last Name */}
@@ -1190,45 +1217,6 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                         onChange={(e) => setBiography(e.target.value)}
                         className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:ring-2 focus:ring-[#2563EB] focus:outline-hidden resize-none"
                       />
-                    </div>
-
-                    {/* Node Color Theme Selection */}
-                    <div>
-                      <label className="text-xs font-semibold text-[#334155] mb-1.5 block">
-                        Node Color Theme (Pastel)
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {ALL_NODE_COLOR_PALETTES.map((palette) => (
-                          <button
-                            key={palette.id}
-                            type="button"
-                            onClick={() => setNodeColor(palette.id)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-all cursor-pointer ${
-                              nodeColor === palette.id
-                                ? 'ring-2 ring-[#2563EB] ring-offset-1 shadow-xs font-semibold'
-                                : 'hover:scale-102 hover:shadow-2xs opacity-90'
-                            }`}
-                            style={{
-                              backgroundColor: palette.background,
-                              borderColor: palette.border,
-                              color: palette.text,
-                            }}
-                            title={palette.name}
-                          >
-                            <span
-                              className="w-3 h-3 rounded-full border shrink-0"
-                              style={{
-                                backgroundColor: palette.accent,
-                                borderColor: palette.border,
-                              }}
-                            />
-                            <span>{palette.name}</span>
-                            {nodeColor === palette.id && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#2563EB] ml-0.5" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                   </motion.div>
                 )}

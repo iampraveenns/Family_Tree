@@ -1,8 +1,7 @@
 import React, { useEffect, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
-import { useThemeStore } from './stores/useThemeStore.ts';
 import { useFamilyStore } from './stores/useFamilyStore.ts';
-import { ensureAuthSession, setAuthTokens } from './utils/api.ts';
+import { ensureAuthSession, getAuthToken } from './utils/api.ts';
 import { ThemeProvider } from './components/ui/ThemeProvider.tsx';
 import { ToastContainer } from './components/ui/ToastContainer.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
@@ -29,10 +28,10 @@ function RouteFallback() {
 
 function SuperAdminRoute({ children }: { children: React.ReactNode }) {
   const role = typeof localStorage !== 'undefined' ? (localStorage.getItem('familyroots_user_role') || '').toUpperCase() : '';
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('familyroots_access_token') : null;
+  const token = typeof localStorage !== 'undefined' ? getAuthToken() : null;
 
   if (role !== 'SUPER_ADMIN' || !token) {
-    return <Navigate to="/auth/masterlogin" replace />;
+    return <Navigate to="/access/masteradmin" replace />;
   }
 
   return <>{children}</>;
@@ -48,22 +47,30 @@ function FamilyTreeRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const { isDark } = useThemeStore();
-  const { fetchFamilyTree } = useFamilyStore();
-
   useEffect(() => {
     let mounted = true;
     async function initApp() {
+      const path = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+      const isMasterRoute =
+        path.startsWith('/access/masteradmin') ||
+        path.startsWith('/auth/masteradmin') ||
+        path.startsWith('/auth/masterlogin') ||
+        path.startsWith('/masterlogin') ||
+        path.startsWith('/master-admin') ||
+        path.startsWith('/super-admin');
+      if (isMasterRoute) {
+        return;
+      }
       await ensureAuthSession();
       if (mounted) {
-        await fetchFamilyTree();
+        await useFamilyStore.getState().fetchFamilyTree();
       }
     }
     initApp();
     return () => {
       mounted = false;
     };
-  }, [fetchFamilyTree]);
+  }, []);
 
   // Always enforce pure light theme across the application
   useEffect(() => {
@@ -81,8 +88,11 @@ export default function App() {
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/signup" element={<RegisterPage />} />
               <Route path="/login" element={<RegisterPage />} />
-              <Route path="/auth/masterlogin" element={<MasterAdminAuthPage />} />
-              <Route path="/masterlogin" element={<MasterAdminAuthPage />} />
+              <Route path="/access/masteradmin" element={<MasterAdminAuthPage />} />
+              <Route path="/auth/masteradmin" element={<Navigate to="/access/masteradmin" replace />} />
+              <Route path="/auth/masterlogin" element={<Navigate to="/access/masteradmin" replace />} />
+              <Route path="/masterlogin" element={<Navigate to="/access/masteradmin" replace />} />
+              <Route path="/master-admin/login" element={<Navigate to="/access/masteradmin" replace />} />
 
               {/* Application Layout for Family Tree & Master Admin Dashboard */}
               <Route element={<AppLayout />}>

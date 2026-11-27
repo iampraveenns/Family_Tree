@@ -33,12 +33,58 @@ export class AuthController {
 
   async masterLogin(req: Request, res: Response, next: NextFunction) {
     try {
-      const email = req.body?.email || (req.query?.email as string) || req.body?.identifier || 'superadmin@familyroots.heritage';
-      const password = req.body?.password || (req.query?.password as string) || 'MasterAdmin@2026';
+      let email =
+        req.body?.email ??
+        req.body?.identifier ??
+        req.body?.username ??
+        req.body?.adminEmail ??
+        (req.query?.email as string) ??
+        (req.query?.identifier as string) ??
+        (req.query?.username as string) ??
+        (req.headers['x-master-email'] as string) ??
+        '';
+      let password =
+        req.body?.password ??
+        req.body?.adminPassword ??
+        (req.query?.password as string) ??
+        (req.headers['x-master-password'] as string) ??
+        '';
+
+      // Support HTTP Basic Authentication header if provided
+      const authHeader = req.headers.authorization;
+      if ((!email || !password) && authHeader && authHeader.startsWith('Basic ')) {
+        try {
+          const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+          const colonIdx = decoded.indexOf(':');
+          if (colonIdx > 0) {
+            if (!email) email = decoded.slice(0, colonIdx);
+            if (!password) password = decoded.slice(colonIdx + 1);
+          }
+        } catch {
+          // Ignore malformed Basic header
+        }
+      }
+
+      // If opened directly in a browser without credentials, redirect to the Master Admin Portal UI
+      if (
+        req.method === 'GET' &&
+        !String(email).trim() &&
+        !String(password).trim() &&
+        req.accepts(['html', 'json']) === 'html'
+      ) {
+        res.redirect('/access/masteradmin');
+        return;
+      }
+
       const ip = req.ip || req.socket.remoteAddress;
       const userAgent = req.get('user-agent');
 
-      const result = await authService.masterLogin({ email, password, ip, userAgent });
+      const result = await authService.masterLogin({
+        email: String(email),
+        password: String(password),
+        ip,
+        userAgent,
+      });
       sendSuccess(res, result, 'Master Admin login successful');
     } catch (error) {
       next(error);
@@ -104,6 +150,41 @@ export class AuthController {
       });
 
       sendSuccess(res, { ...result, role }, `${role} demo session initialized`);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getAccessCredentials(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        throw new ForbiddenError('Authentication required');
+      }
+      const familyTreeId = (req.query.familyTreeId as string) || req.membership?.familyId?.toString();
+      const result = await authService.getAccessCredentials(userId, familyTreeId);
+      sendSuccess(res, result, 'Access credentials retrieved');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async updateAccessCredentials(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        throw new ForbiddenError('Authentication required');
+      }
+      const { currentPassword, adminPassword, viewerPassword, adminCode, viewerCode, familyTreeId } = req.body;
+      const result = await authService.updateAccessCredentials(userId, {
+        currentPassword,
+        adminPassword,
+        viewerPassword,
+        adminCode,
+        viewerCode,
+        familyTreeId: familyTreeId || req.membership?.familyId?.toString(),
+      });
+      sendSuccess(res, result, 'Access credentials updated successfully');
     } catch (error) {
       next(error);
     }

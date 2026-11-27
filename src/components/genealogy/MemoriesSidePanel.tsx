@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Sparkles,
   X,
@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { Memory, FamilyMember, MediaAsset } from '../../types/index.ts';
 import { MemberAvatar } from '../ui/MemberAvatar.tsx';
-import { resolveMediaStreamUrl, getMemoryCoverUrl, getMemoryVideoUrl, getMemoryAudioUrl, resolveMemoryAuthor, getVideoPreviewSrc } from '../../utils/mediaUtils.ts';
+import { resolveMediaStreamUrl, getMemoryCoverUrl, getMemoryPosterImageUrl, getMemoryVideoUrl, getMemoryAudioUrl, resolveMemoryAuthor, getVideoPreviewSrc } from '../../utils/mediaUtils.ts';
 import { formatSingleDate } from './HeritageMemberNode.tsx';
 import { MediaDetailLightboxModal } from './MediaDetailLightboxModal.tsx';
 
@@ -50,48 +50,83 @@ export const VideoMemoryCardPlayer: React.FC<VideoMemoryCardPlayerProps> = ({
   memory,
   onOpenFullView,
 }) => {
-  const [hasError, setHasError] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const [posterError, setPosterError] = useState(false);
+  const [isFrameReady, setIsFrameReady] = useState(false);
 
   const videoUrl = useMemo(() => {
     return getMemoryVideoUrl(memory) || '';
   }, [memory]);
 
-  const coverUrl = useMemo(() => {
-    return getMemoryCoverUrl(memory) || '';
+  const posterUrl = useMemo(() => {
+    return getMemoryPosterImageUrl(memory) || '';
   }, [memory]);
 
-  useEffect(() => {
-    setHasError(false);
+  const previewSrc = useMemo(() => {
+    return getVideoPreviewSrc(videoUrl);
   }, [videoUrl]);
+
+  useEffect(() => {
+    setVideoError(false);
+    setPosterError(false);
+    setIsFrameReady(false);
+  }, [videoUrl, posterUrl]);
+
+  const hasValidPoster = Boolean(posterUrl && !posterError);
 
   return (
     <div
       data-testid={`video-card-player-${memory.id}`}
       onClick={onOpenFullView}
-      className="relative aspect-video rounded-xl overflow-hidden bg-black/95 group/video flex items-center justify-center border border-slate-700 shadow-inner cursor-pointer"
+      className="relative aspect-video rounded-xl overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 group/video flex items-center justify-center border border-slate-700 shadow-inner cursor-pointer"
     >
-      {/* First-frame video preview or Poster/Thumbnail image */}
-      {videoUrl && !hasError ? (
+      {/* Non-blank poster/backdrop layer while metadata/first frame initializes or if video fails */}
+      {hasValidPoster ? (
+        <img
+          src={posterUrl}
+          alt={memory.title}
+          onError={() => setPosterError(true)}
+          className="absolute inset-0 w-full h-full object-cover group-hover/video:scale-105 transition-transform duration-300"
+        />
+      ) : (
+        <div
+          className={`absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 text-white p-4 transition-opacity duration-200 ${
+            isFrameReady && !videoError ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <Video className="w-9 h-9 text-indigo-300/80 mb-1" />
+          <span className="text-[11px] text-slate-300 font-medium">
+            {videoError ? 'Family Video Keepsake' : 'Loading video preview...'}
+          </span>
+        </div>
+      )}
+
+      {/* First-frame video preview with preload="metadata" */}
+      {previewSrc && !videoError && (
         <video
-          src={getVideoPreviewSrc(videoUrl)}
+          key={`${memory.id}-${previewSrc}`}
+          src={previewSrc}
+          poster={hasValidPoster ? posterUrl : undefined}
           muted
           playsInline
           preload="metadata"
-          className="w-full h-full object-cover group-hover/video:scale-105 transition-transform duration-300 pointer-events-none"
-          onError={() => setHasError(true)}
+          onLoadedMetadata={(e) => {
+            try {
+              const el = e.currentTarget;
+              if (!hasValidPoster && el.readyState >= 1 && el.currentTime < 0.05) {
+                el.currentTime = 0.1;
+              }
+            } catch {
+              // Ignore seek errors on streams that disallow seeking before range load
+            }
+          }}
+          onLoadedData={() => setIsFrameReady(true)}
+          onSeeked={() => setIsFrameReady(true)}
+          onError={() => setVideoError(true)}
+          className={`relative z-[1] w-full h-full object-cover group-hover/video:scale-105 transition-all duration-300 pointer-events-none ${
+            isFrameReady ? 'opacity-100' : 'opacity-0'
+          }`}
         />
-      ) : coverUrl && !hasError ? (
-        <img
-          src={coverUrl}
-          alt={memory.title}
-          onError={() => setHasError(true)}
-          className="w-full h-full object-cover group-hover/video:scale-105 transition-transform duration-300"
-        />
-      ) : (
-        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4">
-          <Video className="w-10 h-10 text-indigo-400 mb-1 opacity-70" />
-          <span className="text-[11px] text-slate-300">Family Video Keepsake</span>
-        </div>
       )}
 
       {/* Video duration/type badge */}
@@ -116,7 +151,7 @@ export const VideoMemoryCardPlayer: React.FC<VideoMemoryCardPlayerProps> = ({
       </button>
 
       {/* Center play icon overlay (No hover autoplay - click opens lightbox) */}
-      <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover/video:bg-black/35 transition-colors pointer-events-none">
+      <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/25 group-hover/video:bg-black/35 transition-colors pointer-events-none">
         <div className="w-12 h-12 rounded-full bg-white/95 text-[#2563EB] flex items-center justify-center shadow-xl group-hover/video:scale-110 transition-transform">
           <Play className="w-5 h-5 ml-0.5 fill-[#2563EB]" />
         </div>

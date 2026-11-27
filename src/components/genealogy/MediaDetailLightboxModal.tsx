@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -12,10 +12,19 @@ import {
   FileText,
   Sparkles,
   ExternalLink,
+  Play,
 } from 'lucide-react';
 import { Memory, FamilyMember } from '../../types/index.ts';
 import { MemberAvatar } from '../ui/MemberAvatar.tsx';
-import { resolveMediaStreamUrl, getMemoryCoverUrl, getMemoryVideoUrl, getMemoryAudioUrl, resolveMemoryAuthor } from '../../utils/mediaUtils.ts';
+import {
+  resolveMediaStreamUrl,
+  getMemoryCoverUrl,
+  getMemoryPosterImageUrl,
+  getMemoryVideoUrl,
+  getMemoryAudioUrl,
+  resolveMemoryAuthor,
+  getVideoPreviewSrc,
+} from '../../utils/mediaUtils.ts';
 import { formatSingleDate } from './HeritageMemberNode.tsx';
 
 export interface MediaDetailLightboxModalProps {
@@ -33,6 +42,20 @@ export const MediaDetailLightboxModal: React.FC<MediaDetailLightboxModalProps> =
   members,
   onSelectMember,
 }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [isVideoReady, setIsVideoReady] = useState(false);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const [posterError, setPosterError] = useState(false);
+
+  // Reset video player state whenever modal opens or memory changes
+  useEffect(() => {
+    setIsVideoReady(false);
+    setIsVideoPlaying(false);
+    setVideoError(false);
+    setPosterError(false);
+  }, [isOpen, memory?.id]);
+
   // Prevent background page scrolling while lightbox is active
   useEffect(() => {
     if (!isOpen) return;
@@ -47,6 +70,8 @@ export const MediaDetailLightboxModal: React.FC<MediaDetailLightboxModalProps> =
 
   const mType = (memory.memoryType || (memory as any).type || 'PHOTO').toUpperCase();
   const coverUrl = getMemoryCoverUrl(memory);
+  const posterUrl = getMemoryPosterImageUrl(memory);
+  const hasValidPoster = Boolean(posterUrl && !posterError);
   const formattedDate = formatSingleDate(memory.eventDate || (memory as any).date);
 
   const videoAsset = memory.media?.find((a) => a.mimeType?.startsWith('video/'));
@@ -110,30 +135,88 @@ export const MediaDetailLightboxModal: React.FC<MediaDetailLightboxModalProps> =
         </div>
 
         {/* Media Presentation Stage - Fixed & Positionally Stable */}
-        <div className="shrink-0 w-full bg-black flex items-center justify-center overflow-hidden max-h-[50vh]">
+        <div className="shrink-0 w-full bg-slate-950 flex items-center justify-center overflow-hidden max-h-[50vh]">
           {videoUrl || mType === 'VIDEO' ? (
-            <div className="w-full aspect-video max-h-[50vh] flex items-center justify-center bg-black">
-              {videoUrl ? (
-                <video
-                  src={videoUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  preload="auto"
-                  poster={coverUrl || undefined}
-                  className="w-full h-full max-h-[50vh] object-contain"
-                />
-              ) : coverUrl ? (
+            <div className="relative w-full aspect-video max-h-[50vh] flex items-center justify-center bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 overflow-hidden">
+              {/* Static poster or styled preview backdrop while video metadata/frame loads or if error */}
+              {hasValidPoster ? (
                 <img
-                  src={coverUrl}
+                  src={posterUrl!}
                   alt={memory.title}
-                  className="w-full h-full max-h-[50vh] object-contain"
+                  onError={() => setPosterError(true)}
+                  className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+                    isVideoReady && !videoError ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                  }`}
                 />
               ) : (
-                <div className="p-12 text-center text-white/70">
-                  <Video className="w-12 h-12 mx-auto mb-2 text-[#D4B83E]" />
-                  <p className="text-sm">Video file recorded</p>
+                <div
+                  className={`absolute inset-0 flex flex-col items-center justify-center text-white/85 p-8 transition-opacity duration-200 ${
+                    isVideoReady && !videoError ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                  }`}
+                >
+                  <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center mb-2.5">
+                    <Video className="w-7 h-7 text-[#D4B83E]" />
+                  </div>
+                  <p className="text-xs font-medium text-slate-200">
+                    {videoError
+                      ? 'Video preview unavailable in this browser'
+                      : videoUrl
+                      ? 'Loading video frame...'
+                      : 'Video file recorded'}
+                  </p>
                 </div>
+              )}
+
+              {videoUrl && !videoError && (
+                <>
+                  <video
+                    key={`${memory.id}-${videoUrl}`}
+                    ref={videoRef}
+                    src={getVideoPreviewSrc(videoUrl)}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    poster={hasValidPoster ? posterUrl! : undefined}
+                    onLoadedMetadata={(e) => {
+                      setIsVideoReady(true);
+                      try {
+                        const el = e.currentTarget;
+                        if (!hasValidPoster && el.paused && el.readyState >= 1 && el.currentTime < 0.05) {
+                          el.currentTime = 0.1;
+                        }
+                      } catch {
+                        // Ignore seek errors on streams without byte-range support
+                      }
+                    }}
+                    onLoadedData={() => setIsVideoReady(true)}
+                    onSeeked={() => setIsVideoReady(true)}
+                    onCanPlay={() => setIsVideoReady(true)}
+                    onPlay={() => {
+                      setIsVideoPlaying(true);
+                      setIsVideoReady(true);
+                    }}
+                    onPause={() => setIsVideoPlaying(false)}
+                    onEnded={() => setIsVideoPlaying(false)}
+                    onError={() => setVideoError(true)}
+                    className={`relative z-10 w-full h-full max-h-[50vh] object-contain transition-opacity duration-200 ${
+                      isVideoReady ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+
+                  {/* Clean center Play trigger over the static frame before playback starts */}
+                  {isVideoReady && !isVideoPlaying && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        videoRef.current?.play().catch(() => {});
+                      }}
+                      aria-label="Play video"
+                      className="absolute z-20 w-16 h-16 rounded-full bg-white/95 hover:bg-white text-[#2563EB] flex items-center justify-center shadow-2xl hover:scale-105 transition-transform cursor-pointer"
+                    >
+                      <Play className="w-7 h-7 ml-1 fill-[#2563EB]" />
+                    </button>
+                  )}
+                </>
               )}
             </div>
           ) : audioUrl || mType === 'AUDIO' ? (

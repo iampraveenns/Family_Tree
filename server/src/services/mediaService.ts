@@ -36,25 +36,37 @@ export class MediaService {
       throw new ForbiddenError('Memory does not belong to this family space');
     }
 
-    // RBAC: actor must be able to manage this memory or have upload permission for it
-    const authResult = await authorizationService.canManageMemory(
-      actorUserId,
-      familyId,
-      memory,
-      Permission.EDIT_MEMORY
-    );
-    let isAllowed = authResult.allowed;
+    // RBAC: actor must be creator of the memory, or family admin, or have upload memory permission
+    const memoryCreatedByStr =
+      typeof memory.createdBy === 'object' && memory.createdBy !== null
+        ? (memory.createdBy as any)._id?.toString() || (memory.createdBy as any).id?.toString() || memory.createdBy.toString()
+        : memory.createdBy?.toString();
+    const actorUserIdStr = actorUserId.toString();
+    const isCreator = memoryCreatedByStr && memoryCreatedByStr === actorUserIdStr;
+
+    let isAllowed = Boolean(isCreator);
+
     if (!isAllowed) {
-      // Allow if actor has UPLOAD_MEMORY permission and can view this family memory
-      const canUpload = await authorizationService.canCreateMemory(actorUserId, familyId);
-      const canView = await authorizationService.canViewMemory(actorUserId, familyId, memory);
-      if (canUpload.allowed && canView.allowed) {
-        isAllowed = true;
+      const authResult = await authorizationService.canManageMemory(
+        actorUserId,
+        familyId,
+        memory,
+        Permission.EDIT_MEMORY
+      );
+      isAllowed = authResult.allowed;
+
+      if (!isAllowed) {
+        // Allow if actor has UPLOAD_MEMORY permission in this family space
+        const canUpload = await authorizationService.canCreateMemory(actorUserId, familyId);
+        const canView = await authorizationService.canViewMemory(actorUserId, familyId, memory);
+        if (canUpload.allowed && canView.allowed) {
+          isAllowed = true;
+        }
       }
     }
 
     if (!isAllowed) {
-      throw new ForbiddenError(authResult.reason || 'Not authorized to upload media to this memory');
+      throw new ForbiddenError('Not authorized to upload media to this memory');
     }
 
     // Pre-validate file

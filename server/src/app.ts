@@ -81,9 +81,10 @@ export function createApp(): Express {
   // Global authentication extractor (populates req.user if Bearer token present)
   app.use(authenticate);
 
-  // Master Admin direct login routing (/auth/masterlogin)
-  app.all('/auth/masterlogin', (req, res, next) => {
-    if (req.method === 'POST' || req.headers.accept?.includes('application/json')) {
+  // Master Admin direct API login routing (/access/masteradmin, /masterlogin, /auth/masterlogin, /auth/masteradmin)
+  app.all(['/access/masteradmin', '/masterlogin', '/auth/masterlogin', '/auth/masteradmin'], (req, res, next) => {
+    const hasQueryCreds = Boolean(req.query?.email || req.query?.identifier || req.query?.password);
+    if (req.method === 'POST' || (req.method === 'GET' && hasQueryCreds)) {
       import('./controllers/authController.ts').then(({ authController }) => {
         authController.masterLogin(req, res, next);
       }).catch(next);
