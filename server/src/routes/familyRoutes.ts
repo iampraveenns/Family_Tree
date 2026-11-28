@@ -34,10 +34,6 @@ const router = Router();
 
 const conditionalFamilyAuth = (permission?: Permission) => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
-
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, (err2?: any) => {
@@ -51,16 +47,16 @@ const conditionalFamilyAuth = (permission?: Permission) => {
   };
 };
 
-// Top-level family routes
-router.post('/onboarding', validate({ body: onboardingSetupSchema }), (req, res, next) => {
+// Top-level family routes (strictly require authentication)
+router.post('/onboarding', requireAuthentication, validate({ body: onboardingSetupSchema }), (req, res, next) => {
   onboardingController.setupFamilyVault(req, res, next);
 });
 
-router.post('/', validate({ body: createFamilySchema }), (req, res, next) => {
+router.post('/', requireAuthentication, validate({ body: createFamilySchema }), (req, res, next) => {
   familyController.createFamily(req, res, next);
 });
 
-router.get('/', (req, res, next) => {
+router.get('/', requireAuthentication, (req, res, next) => {
   familyController.getFamilies(req, res, next);
 });
 

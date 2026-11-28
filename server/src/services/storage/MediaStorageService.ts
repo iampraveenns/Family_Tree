@@ -44,8 +44,8 @@ export class LocalStorageService implements IMediaStorageService {
     const normalizedKey = path.normalize(key).replace(/^(\.\.(\/|\\|$))+/, '');
     const fullPath = path.resolve(this.baseDir, normalizedKey);
 
-    // Prevent directory traversal attacks
-    if (!fullPath.startsWith(this.baseDir)) {
+    // Prevent directory traversal attacks (ensure strict directory boundary)
+    if (fullPath !== this.baseDir && !fullPath.startsWith(this.baseDir + path.sep)) {
       throw new Error(`Security Violation: Path traversal detected for key '${key}'`);
     }
 
@@ -192,13 +192,36 @@ export class S3StorageService implements IMediaStorageService {
   }
 
   generateSignedUrl(mediaId: string, options?: { expiresInSeconds?: number; isThumbnail?: boolean }): string {
+    const expiresIn = options?.expiresInSeconds || config.STORAGE_SIGNED_URL_EXPIRES_SECONDS || 3600;
+    const expires = Math.floor(Date.now() / 1000) + expiresIn;
     const isThumb = !!options?.isThumbnail;
+
+    const payload = `${mediaId}:${expires}:${isThumb ? 'thumb' : 'full'}`;
+    const signature = crypto
+      .createHmac('sha256', config.JWT_SECRET)
+      .update(payload)
+      .digest('hex');
+
     const subPath = isThumb ? 'thumbnail' : 'stream';
-    return `/api/media/${mediaId}/${subPath}`;
+    return `/api/media/${mediaId}/${subPath}?token=${signature}&expires=${expires}`;
   }
 
-  verifySignedUrl(_mediaId: string, _token: string, _expires: number, _isThumbnail?: boolean): boolean {
-    return true;
+  verifySignedUrl(mediaId: string, token: string, expires: number, isThumbnail: boolean = false): boolean {
+    if (!token || !expires) return false;
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (nowSeconds > expires) return false;
+
+    const payload = `${mediaId}:${expires}:${isThumbnail ? 'thumb' : 'full'}`;
+    const expected = crypto
+      .createHmac('sha256', config.JWT_SECRET)
+      .update(payload)
+      .digest('hex');
+
+    try {
+      return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+    } catch {
+      return false;
+    }
   }
 }
 

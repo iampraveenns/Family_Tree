@@ -110,7 +110,7 @@ export class MediaController {
       res.set({
         'Content-Type': streamRes.mimeType || 'image/webp',
         'Content-Length': String(streamRes.contentLength),
-        'Cache-Control': 'public, max-age=86400', // 24h cache for processed thumbs
+        'Cache-Control': 'private, max-age=3600',
       });
 
       streamRes.stream?.pipe(res);

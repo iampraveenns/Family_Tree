@@ -53,24 +53,12 @@ export class FamilyService {
   }
 
   async getFamilyById(familyId: string, _context?: ServiceContext): Promise<IFamily> {
-    const isTest = process.env.NODE_ENV === 'test' || process.env.VITEST !== undefined;
-
     if (!Types.ObjectId.isValid(familyId)) {
-      if (!isTest) {
-        const fallback = (await Family.findOne({ name: familyId }).exec()) || (await Family.findOne().sort({ createdAt: -1 }).exec());
-        if (fallback) return fallback;
-      }
       throw new NotFoundError('Family not found', ErrorCode.FAMILY_NOT_FOUND);
     }
 
     const family = await familyRepository.findById(familyId);
     if (!family) {
-      if (!isTest) {
-        const fallback = await Family.findOne().sort({ createdAt: -1 }).exec();
-        if (fallback) {
-          return fallback;
-        }
-      }
       throw new NotFoundError(`Family with ID '${familyId}' not found`, ErrorCode.FAMILY_NOT_FOUND);
     }
 

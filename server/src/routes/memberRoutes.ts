@@ -16,10 +16,6 @@ const router = Router({ mergeParams: true });
 
 const requireAdminMemberAuth = () => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
-
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, (err2?: any) => {
@@ -32,10 +28,6 @@ const requireAdminMemberAuth = () => {
 
 const requireMemberUpdateAuth = () => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
-
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, async (err2?: any) => {
@@ -102,10 +94,6 @@ const requireMemberUpdateAuth = () => {
 
 const requireReadMemberAuth = () => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
-
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, (err2?: any) => {

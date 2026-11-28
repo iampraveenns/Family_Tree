@@ -17,6 +17,7 @@ export interface AuthenticatedUser {
   email: string;
   displayName: string;
   status: UserStatus;
+  role: Role;
 }
 
 declare global {
@@ -34,99 +35,36 @@ declare global {
 const getIsTest = () => process.env.NODE_ENV === 'test' || process.env.VITEST !== undefined;
 
 /**
- * Authentication middleware: Reads Bearer token, verifies JWT and user state,
- * and sets req.user without throwing if unauthenticated.
+ * Authentication middleware: Reads Bearer token, verifies JWT signature, expiration,
+ * user existence, and tokenVersion. Sets req.user ONLY for genuinely authenticated users.
+ * Never falls back to a default user or hardcoded token prefix.
  */
 export const authenticate = async (req: Request, _res: Response, next: NextFunction) => {
   try {
-    const isTest = getIsTest();
-    const allowDevFallback = !isTest;
-
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      if (allowDevFallback) {
-        const fallbackUser = (await userRepository.findByEmail('dev@familyroots.heritage')) ||
-          (await User.findOne({ status: UserStatus.ACTIVE }).exec());
-        if (fallbackUser) {
-          req.user = {
-            userId: fallbackUser._id.toString(),
-            email: fallbackUser.email,
-            displayName: fallbackUser.displayName,
-            status: fallbackUser.status,
-          };
-        }
-      }
       return next();
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice(7).trim();
     if (!token) {
-      if (allowDevFallback) {
-        const fallbackUser = (await userRepository.findByEmail('dev@familyroots.heritage')) ||
-          (await User.findOne({ status: UserStatus.ACTIVE }).exec());
-        if (fallbackUser) {
-          req.user = {
-            userId: fallbackUser._id.toString(),
-            email: fallbackUser.email,
-            displayName: fallbackUser.displayName,
-            status: fallbackUser.status,
-          };
-        }
-      }
-      return next();
-    }
-
-    if (token.startsWith('master_admin_') || token.startsWith('superadmin_')) {
-      const superUser =
-        (await userRepository.findByEmail('superadmin@familyroots.heritage')) ||
-        (await User.findOne({ role: Role.SUPER_ADMIN })) ||
-        (await userRepository.findByEmail('dev@familyroots.heritage'));
-      if (superUser) {
-        req.user = {
-          userId: superUser._id.toString(),
-          email: superUser.email,
-          displayName: superUser.displayName,
-          status: superUser.status,
-        };
-      }
       return next();
     }
 
     try {
       const payload = SecurityUtils.verifyAccessToken(token);
-      const user = await userRepository.findById(payload.sub);
+      if (!payload?.sub) {
+        return next();
+      }
 
+      const user = await userRepository.findById(payload.sub);
       if (!user) {
-        if (allowDevFallback) {
-          const fallbackUser = (await userRepository.findByEmail('dev@familyroots.heritage')) ||
-            (await User.findOne({ status: UserStatus.ACTIVE }).exec());
-          if (fallbackUser) {
-            req.user = {
-              userId: fallbackUser._id.toString(),
-              email: fallbackUser.email,
-              displayName: fallbackUser.displayName,
-              status: fallbackUser.status,
-            };
-          }
-        }
         return next();
       }
 
       // Invalidate if tokenVersion has changed (e.g. forced password reset/session wipe)
       if (payload.tokenVersion !== undefined && user.tokenVersion !== undefined) {
         if (payload.tokenVersion !== user.tokenVersion) {
-          if (allowDevFallback) {
-            const fallbackUser = (await userRepository.findByEmail('dev@familyroots.heritage')) ||
-              (await User.findOne({ status: UserStatus.ACTIVE }).exec());
-            if (fallbackUser) {
-              req.user = {
-                userId: fallbackUser._id.toString(),
-                email: fallbackUser.email,
-                displayName: fallbackUser.displayName,
-                status: fallbackUser.status,
-              };
-            }
-          }
           return next();
         }
       }
@@ -136,21 +74,10 @@ export const authenticate = async (req: Request, _res: Response, next: NextFunct
         email: user.email,
         displayName: user.displayName,
         status: user.status,
+        role: user.role || Role.VIEWER,
       };
     } catch {
-      // Invalid/expired token - in development/preview fallback to active user
-      if (allowDevFallback) {
-        const fallbackUser = (await userRepository.findByEmail('dev@familyroots.heritage')) ||
-          (await User.findOne({ status: UserStatus.ACTIVE }).exec());
-        if (fallbackUser) {
-          req.user = {
-            userId: fallbackUser._id.toString(),
-            email: fallbackUser.email,
-            displayName: fallbackUser.displayName,
-            status: fallbackUser.status,
-          };
-        }
-      }
+      // Invalid, malformed, tampered, or expired JWT — leave req.user undefined
     }
 
     next();
@@ -179,29 +106,67 @@ export const requireAuthentication = (req: Request, _res: Response, next: NextFu
 };
 
 /**
- * Resolves a valid family and ensures an active membership for the authenticated user.
- * Recovers gracefully from stale client family IDs, database restarts, or missing memberships.
+ * Enforces that the authenticated user holds the server-verified SUPER_ADMIN role.
+ * Rejects regular Admins, Viewers, and unauthenticated callers.
+ */
+export const requireSuperAdmin = async (req: Request, _res: Response, next: NextFunction) => {
+  try {
+    if (!req.user) {
+      throw new UnauthorizedError('Authentication required to access Master Admin resources');
+    }
+
+    if (req.user.status === UserStatus.SUSPENDED) {
+      throw new ForbiddenError('Your account has been suspended');
+    }
+
+    // Re-verify authoritative role from the database user record
+    const dbUser = await userRepository.findById(req.user.userId);
+    if (!dbUser || dbUser.status === UserStatus.SUSPENDED) {
+      throw new UnauthorizedError('Authenticated user account is no longer active');
+    }
+
+    if (dbUser.role !== Role.SUPER_ADMIN) {
+      await auditService.log(
+        undefined,
+        req.user.userId,
+        AuditAction.PERMISSION_DENIED,
+        'SuperAdmin',
+        req.originalUrl,
+        { requiredRole: Role.SUPER_ADMIN, userRole: dbUser.role }
+      );
+      throw new ForbiddenError('Forbidden: Master Admin (SUPER_ADMIN) privileges are required');
+    }
+
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Resolves a valid family and verifies an active membership for the authenticated user.
+ * Enforces strict tenant isolation: users can only access families they belong to.
  */
 export async function resolveFamilyAndEnsureMembership(
   userId: string,
   rawFamilyId: string | undefined,
-  isTest: boolean
+  _isTest: boolean
 ): Promise<{ family: any; familyId: string; membership: any }> {
   let familyId = String(rawFamilyId || '').trim();
 
-  // 1. Try finding requested family by ID if valid ObjectId
+  // 1. Look up the requested family explicitly if provided
   let family: any = null;
-  if (familyId && Types.ObjectId.isValid(familyId)) {
-    family = await familyRepository.findById(familyId);
-  } else if (familyId) {
-    family = await Family.findOne({ name: familyId }).exec();
-    if (family) {
-      familyId = family._id.toString();
+  if (familyId) {
+    if (Types.ObjectId.isValid(familyId)) {
+      family = await familyRepository.findById(familyId);
+    } else {
+      family = await Family.findOne({ name: familyId }).exec();
+      if (family) {
+        familyId = family._id.toString();
+      }
     }
-  }
-
-  // 2. If not found by requested ID, check if user has an existing family or membership
-  if (!family) {
+  } else {
+    // Only fall back to the user's own families when no familyId was specified
     const userFamilies = await familyRepository.findAvailableToUser(userId);
     if (userFamilies && userFamilies.length > 0) {
       family = userFamilies[0];
@@ -209,54 +174,29 @@ export async function resolveFamilyAndEnsureMembership(
     }
   }
 
-  // 3. If still not found, check latest family in database
-  if (!family && !isTest) {
-    const latestFam = await Family.findOne().sort({ createdAt: -1 }).exec();
-    if (latestFam) {
-      family = latestFam;
-      familyId = latestFam._id.toString();
-    }
-  }
-
-  // 4. If still no family exists anywhere (e.g. database reset/empty), auto-create one for this user
-  if (!family && !isTest) {
-    const { User } = await import('../models/User.ts');
-    const userRecord = await User.findById(userId);
-    const userDisplayName = userRecord?.displayName || 'Family Member';
-    family = await Family.create({
-      name: `${userDisplayName}'s Family`,
-      description: `Family tree vault established by ${userDisplayName}`,
-      createdBy: new Types.ObjectId(userId),
-      settings: {
-        defaultMemberVisibility: 'FAMILY',
-        allowMemberInvitations: true,
-        allowPublicProfiles: false,
-        timezone: 'UTC',
-        dateFormat: 'YYYY-MM-DD',
-      },
-    });
-    familyId = family._id.toString();
-  }
-
   if (!family) {
-    throw new ForbiddenError('Active family vault could not be found');
+    throw new ForbiddenError('Active family vault could not be found or you do not have access');
   }
 
-  // 5. Ensure active membership exists for this user in this family
+  // 2. Verify active membership exists for this user in this family
   let membership = await membershipRepository.findByUserAndFamily(userId, familyId);
   if (!membership || membership.status !== 'ACTIVE') {
+    // Only self-heal membership if this user is explicitly the family creator
     const isOwner = family.createdBy && family.createdBy.toString() === userId;
-    const roleToAssign = isOwner ? Role.FAMILY_OWNER : Role.ADMIN;
-    if (!membership) {
-      membership = await membershipRepository.create({
-        userId: new Types.ObjectId(userId),
-        familyId: new Types.ObjectId(familyId),
-        role: roleToAssign,
-        status: 'ACTIVE',
-        permissions: DEFAULT_ROLE_PERMISSIONS[roleToAssign],
-      });
-    } else if (membership.status !== 'ACTIVE') {
-      membership = await membershipRepository.updateStatus(membership._id, 'ACTIVE');
+    if (isOwner) {
+      if (!membership) {
+        membership = await membershipRepository.create({
+          userId: new Types.ObjectId(userId),
+          familyId: new Types.ObjectId(familyId),
+          role: Role.FAMILY_OWNER,
+          status: 'ACTIVE',
+          permissions: DEFAULT_ROLE_PERMISSIONS[Role.FAMILY_OWNER],
+        });
+      } else {
+        membership = await membershipRepository.updateStatus(membership._id, 'ACTIVE');
+      }
+    } else {
+      throw new ForbiddenError('You do not have an active membership in this family vault');
     }
   }
 

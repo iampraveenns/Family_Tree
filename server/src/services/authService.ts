@@ -298,66 +298,42 @@ export class AuthService {
       identifier === 'master';
 
     if (isSuperAdminIdentifier) {
-      await this.ensureDemoUser(Role.SUPER_ADMIN);
+      const cleanPass = data.password ? data.password.trim() : '';
       const { User } = await import('../models/User.ts');
       let superUser =
         (await userRepository.findByEmail(superCreds.email)) ||
         (await userRepository.findByEmail('superadmin@familyroots.heritage')) ||
         (await User.findOne({ role: Role.SUPER_ADMIN }));
 
-      if (!superUser) {
-        try {
-          const passHash = superCreds.password_hash || (await SecurityUtils.hashPassword('MasterAdmin@2026'));
-          superUser = await User.create({
-            email: superCreds.email || 'superadmin@familyroots.heritage',
-            passwordHash: passHash,
-            displayName: 'Platform Master Admin',
-            role: Role.SUPER_ADMIN,
-            status: UserStatus.ACTIVE,
-          });
-        } catch {
-          superUser = (await User.findOne({ role: Role.SUPER_ADMIN })) || ({
-            _id: 'superadmin_master_session',
-            email: superCreds.email || 'superadmin@familyroots.heritage',
-            displayName: 'Platform Master Admin',
-            role: Role.SUPER_ADMIN,
-            status: UserStatus.ACTIVE,
-            save: async () => {},
-          } as any);
-        }
-      }
-
-      const cleanPass = data.password ? data.password.trim() : '';
       let isSuperPassValid = false;
       if (cleanPass) {
         if (superCreds.password_hash) {
           isSuperPassValid = await SecurityUtils.comparePassword(cleanPass, superCreds.password_hash);
-          if (!isSuperPassValid) {
-            const isDefaultPasswordInDb = await SecurityUtils.comparePassword(
-              'MasterAdmin@2026',
-              superCreds.password_hash
-            );
-            if (
-              isDefaultPasswordInDb &&
-              (cleanPass.toLowerCase() === 'masteradmin@2026' ||
-                cleanPass === 'SuperAdmin#2026' ||
-                cleanPass === 'MasterAdmin#2026')
-            ) {
-              isSuperPassValid = true;
-            }
-          }
-        } else if (superUser.passwordHash) {
+        } else if (superUser?.passwordHash) {
           isSuperPassValid = await SecurityUtils.comparePassword(cleanPass, superUser.passwordHash);
-        } else {
-          isSuperPassValid =
-            cleanPass.toLowerCase() === 'masteradmin@2026' ||
-            cleanPass === 'SuperAdmin#2026' ||
-            cleanPass === 'MasterAdmin#2026';
         }
       }
 
       if (isSuperPassValid) {
-        return this.issueSessionResponse(superUser, Role.SUPER_ADMIN, data);
+        if (!superUser) {
+          try {
+            const passHash =
+              superCreds.password_hash ||
+              (await SecurityUtils.hashPassword(SecurityUtils.generateSecureRandomString(24)));
+            superUser = await User.create({
+              email: superCreds.email || 'superadmin@familyroots.heritage',
+              passwordHash: passHash,
+              displayName: 'Platform Master Admin',
+              role: Role.SUPER_ADMIN,
+              status: UserStatus.ACTIVE,
+            });
+          } catch {
+            superUser = await User.findOne({ role: Role.SUPER_ADMIN });
+          }
+        }
+        if (superUser) {
+          return this.issueSessionResponse(superUser, Role.SUPER_ADMIN, data);
+        }
       }
 
       // Master Admin account identified but invalid password provided
@@ -376,7 +352,7 @@ export class AuthService {
         }
       );
 
-      throw new UnauthorizedError('Incorrect Master Admin password. Please check your password or click Fill to use MasterAdmin@2026.');
+      throw new UnauthorizedError('Invalid Master Admin email or password. Please verify your credentials and try again.');
     }
 
     // 2. Admin (Customer Account stored in SQL Database)
@@ -384,19 +360,8 @@ export class AuthService {
     const sqlCustomer = sqlDatabase.getCustomerByEmail(identifier);
     if (sqlCustomer) {
       let isPassValid = false;
-      if (sqlCustomer.admin_password_hash) {
+      if (cleanLoginPass && sqlCustomer.admin_password_hash) {
         isPassValid = await SecurityUtils.comparePassword(cleanLoginPass, sqlCustomer.admin_password_hash);
-        if (!isPassValid && sqlCustomer.customer_id === 'CUST-1001') {
-          const isSeededDefault = await SecurityUtils.comparePassword(
-            'FamilyRoots#2026',
-            sqlCustomer.admin_password_hash
-          );
-          if (isSeededDefault && cleanLoginPass === 'AdminPassword#2026') {
-            isPassValid = true;
-          }
-        }
-      } else {
-        isPassValid = cleanLoginPass === 'FamilyRoots#2026' || cleanLoginPass === 'AdminPassword#2026';
       }
       if (isPassValid) {
         let adminUser = await userRepository.findByEmail(sqlCustomer.admin_email);
@@ -442,31 +407,20 @@ export class AuthService {
     ) {
       let isViewerPassValid = false;
 
-      if (sqlViewerCustomer) {
-        if (sqlViewerCustomer.viewer_password_hash) {
-          isViewerPassValid = await SecurityUtils.comparePassword(
-            cleanLoginPass,
-            sqlViewerCustomer.viewer_password_hash
-          );
-          if (!isViewerPassValid && sqlViewerCustomer.customer_id === 'CUST-1001') {
-            const isSeededDefault = await SecurityUtils.comparePassword(
-              'FamilyRoots#2026',
-              sqlViewerCustomer.viewer_password_hash
-            );
-            if (isSeededDefault && cleanLoginPass === 'Viewer#2026') {
-              isViewerPassValid = true;
-            }
-          }
-        } else {
-          isViewerPassValid = cleanLoginPass === 'FamilyRoots#2026' || cleanLoginPass === 'Viewer#2026';
+      if (cleanLoginPass && sqlViewerCustomer?.viewer_password_hash) {
+        isViewerPassValid = await SecurityUtils.comparePassword(
+          cleanLoginPass,
+          sqlViewerCustomer.viewer_password_hash
+        );
+      } else if (cleanLoginPass && !sqlViewerCustomer) {
+        const existingViewer = await userRepository.findByEmail('viewer@familyroots.heritage');
+        if (existingViewer?.passwordHash) {
+          isViewerPassValid = await SecurityUtils.comparePassword(cleanLoginPass, existingViewer.passwordHash);
         }
-      } else {
-        isViewerPassValid = cleanLoginPass === 'FamilyRoots#2026';
       }
 
       if (isViewerPassValid) {
         const targetFamilyId = sqlViewerCustomer?.family_tree_id;
-        await this.ensureDemoUser(Role.VIEWER, targetFamilyId);
         const viewerEmail = sqlViewerCustomer
           ? `${sqlViewerCustomer.viewer_login_code.toLowerCase()}@familyroots.heritage`
           : 'viewer@familyroots.heritage';
@@ -511,16 +465,11 @@ export class AuthService {
       throw new UnauthorizedError('Invalid login code or password. Please verify your credentials and try again.');
     }
 
-    // 4. Default / Existing User Account in MongoDB
-    if (identifier === 'dev@familyroots.heritage' || identifier === 'admin@pattara.heritage') {
-      await this.ensureDemoUser(Role.ADMIN);
-    }
+    // 4. Existing User Account in MongoDB
+    const user = await userRepository.findByEmail(identifier);
 
-    const user = (await userRepository.findByEmail(identifier)) ||
-      (await userRepository.findByEmail('dev@familyroots.heritage'));
-
-    if (user && user.email === identifier) {
-      const isValidPassword = await SecurityUtils.comparePassword(data.password, user.passwordHash);
+    if (user && user.email === identifier && cleanLoginPass && user.passwordHash) {
+      const isValidPassword = await SecurityUtils.comparePassword(cleanLoginPass, user.passwordHash);
       if (isValidPassword) {
         const userRole = user.role || Role.ADMIN;
         return this.issueSessionResponse(user, userRole, data, user.familyTreeId);
@@ -590,25 +539,6 @@ export class AuthService {
     let isPasswordValid = false;
     if (superCreds.password_hash) {
       isPasswordValid = await SecurityUtils.comparePassword(cleanPass, superCreds.password_hash);
-      if (!isPasswordValid) {
-        const isDefaultPasswordInDb = await SecurityUtils.comparePassword(
-          'MasterAdmin@2026',
-          superCreds.password_hash
-        );
-        if (
-          isDefaultPasswordInDb &&
-          (cleanPass.toLowerCase() === 'masteradmin@2026' ||
-            cleanPass === 'SuperAdmin#2026' ||
-            cleanPass === 'MasterAdmin#2026')
-        ) {
-          isPasswordValid = true;
-        }
-      }
-    } else {
-      isPasswordValid =
-        cleanPass.toLowerCase() === 'masteradmin@2026' ||
-        cleanPass === 'SuperAdmin#2026' ||
-        cleanPass === 'MasterAdmin#2026';
     }
 
     if (!isPasswordValid) {
@@ -636,16 +566,10 @@ export class AuthService {
       (await userRepository.findByEmail('superadmin@familyroots.heritage'));
 
     if (!superUser) {
-      await this.ensureDemoUser(Role.SUPER_ADMIN).catch(() => {});
-      superUser =
-        (await userRepository.findByEmail(activeSuperEmail)) ||
-        (await User.findOne({ role: Role.SUPER_ADMIN })) ||
-        (await userRepository.findByEmail('superadmin@familyroots.heritage'));
-    }
-
-    if (!superUser) {
       try {
-        const passHash = superCreds.password_hash || (await SecurityUtils.hashPassword('MasterAdmin@2026'));
+        const passHash =
+          superCreds.password_hash ||
+          (await SecurityUtils.hashPassword(SecurityUtils.generateSecureRandomString(24)));
         superUser = await User.create({
           email: activeSuperEmail,
           passwordHash: passHash,
@@ -654,14 +578,7 @@ export class AuthService {
           status: UserStatus.ACTIVE,
         });
       } catch {
-        superUser = (await User.findOne({ role: Role.SUPER_ADMIN })) || ({
-          _id: 'superadmin_master_session',
-          email: activeSuperEmail,
-          displayName: 'Platform Master Admin',
-          role: Role.SUPER_ADMIN,
-          status: UserStatus.ACTIVE,
-          save: async () => {},
-        } as any);
+        superUser = await User.findOne({ role: Role.SUPER_ADMIN });
       }
     } else if (superUser.email !== activeSuperEmail) {
       const conflict = await userRepository.findByEmail(activeSuperEmail);
@@ -673,7 +590,32 @@ export class AuthService {
       }
     }
 
+    if (!superUser) {
+      throw new UnauthorizedError('Master Admin account could not be initialized.');
+    }
+
     return this.issueSessionResponse(superUser, Role.SUPER_ADMIN, data);
+  }
+
+  /**
+   * Non-production helper used exclusively by /api/auth/demo-session (blocked in production).
+   */
+  async createDemoSessionForRole(
+    email: string,
+    role: Role,
+    meta: { ip?: string; userAgent?: string }
+  ) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenError('Demo sessions are disabled in production.');
+    }
+    if (role === Role.SUPER_ADMIN) {
+      throw new ForbiddenError('Master Admin demo sessions are not permitted.');
+    }
+    const user = await userRepository.findByEmail(email);
+    if (!user) {
+      throw new UnauthorizedError('Demo account not found.');
+    }
+    return this.issueSessionResponse(user, role, meta, user.familyTreeId);
   }
 
   /**
@@ -694,9 +636,10 @@ export class AuthService {
       });
     }
     if (!adminUser) {
+      const randomSecret = SecurityUtils.generateSecureRandomString(24);
       adminUser = await User.create({
         email: data.adminEmail,
-        passwordHash: await SecurityUtils.hashPassword('ImpersonatePass#2026'),
+        passwordHash: await SecurityUtils.hashPassword(randomSecret),
         displayName: `${data.customerName} (Admin)`,
         role: Role.ADMIN,
         familyTreeId: data.familyTreeId,
@@ -909,82 +852,96 @@ export class AuthService {
   }
 
   /**
-   * Pre-seeds all 3 tiers (Super Admin, SQL Customer Admin, Shared Viewer) on application startup
+   * Pre-seeds default demo accounts in non-production and synchronizes existing SQLite
+   * customer records into MongoDB on application startup.
    */
   async ensureThreeTierSeed(): Promise<void> {
     try {
-      // 1. Seed Super Admin
-      await this.ensureDemoUser(Role.SUPER_ADMIN);
-      const superUser = await userRepository.findByEmail('superadmin@familyroots.heritage');
-
-      // 2. Ensure default Pattara Family exists in MongoDB
+      const isProduction = process.env.NODE_ENV === 'production';
       const { Family } = await import('../models/Family.ts');
-      let family = await Family.findOne({ name: 'Pattara Family' });
-      if (!family) {
-        family = await Family.findOne({});
+      const { User } = await import('../models/User.ts');
+
+      let superUser =
+        (await User.findOne({ role: Role.SUPER_ADMIN })) ||
+        (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+
+      if (!isProduction) {
+        // 1. Seed Super Admin in non-production
+        await this.ensureDemoUser(Role.SUPER_ADMIN);
+        superUser =
+          (await User.findOne({ role: Role.SUPER_ADMIN })) ||
+          (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+
+        // 2. Ensure default Pattara Family exists in MongoDB
+        let family = await Family.findOne({ name: 'Pattara Family' });
+        if (!family) {
+          family = await Family.findOne({});
+        }
+        if (!family) {
+          family = await Family.create({
+            name: 'Pattara Family',
+            description: 'Centuries of heritage spanning Kerala and Karnataka.',
+            originPlace: 'Palakkad, Kerala',
+            motto: 'Roots in the Earth, Branches to the Sky',
+            createdBy: superUser?._id || new Types.ObjectId(),
+            settings: {
+              defaultMemberVisibility: 'FAMILY',
+              allowMemberInvitations: true,
+              allowPublicProfiles: false,
+              timezone: 'UTC',
+              dateFormat: 'YYYY-MM-DD',
+            },
+          });
+        }
+
+        const familyId = family._id.toString();
+
+        // 3. Ensure Default Customer in SQLite customers_family_trees table
+        const existingCust =
+          sqlDatabase.getCustomerById('CUST-1001') ||
+          sqlDatabase.getCustomerByEmail('admin@pattara.heritage');
+
+        if (!existingCust) {
+          const adminPassHash = await SecurityUtils.hashPassword('FamilyRoots#2026');
+          const viewerPassHash = await SecurityUtils.hashPassword('FamilyRoots#2026');
+          sqlDatabase.createCustomer({
+            customer_id: 'CUST-1001',
+            customer_name: 'Kiran Pattara',
+            admin_email: 'admin@pattara.heritage',
+            admin_password_hash: adminPassHash,
+            viewer_login_code: 'VIEW-1001',
+            viewer_password_hash: viewerPassHash,
+            family_tree_name: 'Pattara Family',
+            family_tree_id: familyId,
+          });
+          logger.info('Pre-seeded default customer CUST-1001 in SQL database');
+        } else if (existingCust.family_tree_id !== familyId) {
+          sqlDatabase.updateCustomerFamilyTreeId(existingCust.customer_id, familyId);
+          existingCust.family_tree_id = familyId;
+        }
+
+        // 4. Ensure Admin accounts in MongoDB
+        await this.ensureDemoUser(Role.ADMIN, familyId);
+        const adminEmail = 'admin@pattara.heritage';
+        const adminUser = await userRepository.findByEmail(adminEmail);
+        if (!adminUser) {
+          const passwordHash =
+            existingCust?.admin_password_hash || (await SecurityUtils.hashPassword('FamilyRoots#2026'));
+          await userRepository.create({
+            email: adminEmail,
+            passwordHash,
+            displayName: 'Kiran Pattara (Admin)',
+            role: Role.ADMIN,
+            familyTreeId: familyId,
+            status: UserStatus.ACTIVE,
+          });
+        }
+
+        // 5. Ensure Shared Viewer in MongoDB
+        await this.ensureDemoUser(Role.VIEWER, familyId);
       }
-      if (!family) {
-        const { Types } = await import('mongoose');
-        family = await Family.create({
-          name: 'Pattara Family',
-          description: 'Centuries of heritage spanning Kerala and Karnataka.',
-          originPlace: 'Palakkad, Kerala',
-          motto: 'Roots in the Earth, Branches to the Sky',
-          createdBy: superUser?._id || new Types.ObjectId(),
-          settings: {
-            defaultMemberVisibility: 'FAMILY',
-            allowMemberInvitations: true,
-            allowPublicProfiles: false,
-            timezone: 'UTC',
-            dateFormat: 'YYYY-MM-DD',
-          },
-        });
-      }
 
-      const familyId = family._id.toString();
-
-      // 3. Ensure Default Customer in SQLite customers_family_trees table
-      const existingCust = sqlDatabase.getCustomerById('CUST-1001') || sqlDatabase.getCustomerByEmail('admin@pattara.heritage');
-      const adminPassHash = await SecurityUtils.hashPassword('FamilyRoots#2026');
-      const viewerPassHash = await SecurityUtils.hashPassword('FamilyRoots#2026');
-
-      if (!existingCust) {
-        sqlDatabase.createCustomer({
-          customer_id: 'CUST-1001',
-          customer_name: 'Kiran Pattara',
-          admin_email: 'admin@pattara.heritage',
-          admin_password_hash: adminPassHash,
-          viewer_login_code: 'VIEW-1001',
-          viewer_password_hash: viewerPassHash,
-          family_tree_name: 'Pattara Family',
-          family_tree_id: familyId,
-        });
-        logger.info('Pre-seeded default customer CUST-1001 in SQL database');
-      } else if (existingCust.family_tree_id !== familyId) {
-        sqlDatabase.updateCustomerFamilyTreeId(existingCust.customer_id, familyId);
-        existingCust.family_tree_id = familyId;
-      }
-
-      // 4. Ensure Admin accounts in MongoDB
-      await this.ensureDemoUser(Role.ADMIN, familyId);
-      const adminEmail = 'admin@pattara.heritage';
-      const adminUser = await userRepository.findByEmail(adminEmail);
-      if (!adminUser) {
-        const passwordHash = await SecurityUtils.hashPassword('FamilyRoots#2026');
-        await userRepository.create({
-          email: adminEmail,
-          passwordHash,
-          displayName: 'Kiran Pattara (Admin)',
-          role: Role.ADMIN,
-          familyTreeId: familyId,
-          status: UserStatus.ACTIVE,
-        });
-      }
-
-      // 5. Ensure Shared Viewer in MongoDB
-      await this.ensureDemoUser(Role.VIEWER, familyId);
-
-      // 6. Ensure all SQLite customers have corresponding synchronized Family and Admin records in MongoDB
+      // 6. Ensure all existing SQLite customers have corresponding synchronized Family and Admin records in MongoDB
       const allCustomers = sqlDatabase.getAllCustomers();
       for (const cust of allCustomers) {
         let custFamily = null;
@@ -999,7 +956,6 @@ export class AuthService {
           }
         }
         if (!custFamily) {
-          const { Types } = await import('mongoose');
           const targetId = Types.ObjectId.isValid(cust.family_tree_id)
             ? new Types.ObjectId(cust.family_tree_id)
             : new Types.ObjectId();
@@ -1026,9 +982,12 @@ export class AuthService {
         const custAdminEmail = cust.admin_email || `${cust.admin_code.toLowerCase()}@familyroots.heritage`;
         let custAdminUser = await userRepository.findByEmail(custAdminEmail);
         if (!custAdminUser) {
+          const fallbackHash =
+            cust.admin_password_hash ||
+            (await SecurityUtils.hashPassword(SecurityUtils.generateSecureRandomString(24)));
           custAdminUser = await userRepository.create({
             email: custAdminEmail,
-            passwordHash: cust.admin_password_hash || (await SecurityUtils.hashPassword('FamilyRoots#2026')),
+            passwordHash: fallbackHash,
             displayName: `${cust.customer_name} (Admin)`,
             role: Role.ADMIN,
             familyTreeId: custFamily._id.toString(),
@@ -1055,7 +1014,7 @@ export class AuthService {
         }
       }
 
-      logger.info('Three-tier authentication & SQL database seeding complete.');
+      logger.info('Three-tier authentication & SQL database synchronization complete.');
     } catch (seedErr) {
       logger.info({ seedErr }, 'Three-tier seeding note');
     }
@@ -1096,7 +1055,11 @@ export class AuthService {
       }
       await superUser.save();
     } else {
-      const initialHash = passwordHash || (await SecurityUtils.hashPassword('MasterAdmin@2026'));
+      const existingCreds = sqlDatabase.getSuperAdminCredentials();
+      const initialHash =
+        passwordHash ||
+        existingCreds.password_hash ||
+        (await SecurityUtils.hashPassword(SecurityUtils.generateSecureRandomString(24)));
       await User.create({
         email: newEmail,
         passwordHash: initialHash,

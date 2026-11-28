@@ -74,15 +74,15 @@ export function resolveMediaStreamUrl(media?: any, fallbackMediaId?: any, isVide
       }
     }
     if (typeof fallbackMediaId === 'object') {
-      const fbId = fallbackMediaId._id || fallbackMediaId.id;
-      if (fbId) {
-        return `/api/media/${fbId.toString()}/stream`;
-      }
       if (fallbackMediaId.streamUrl && !fallbackMediaId.streamUrl.includes('unsplash.com')) {
         return fallbackMediaId.streamUrl;
       }
       if (!isVideo && fallbackMediaId.thumbnailUrl && !fallbackMediaId.thumbnailUrl.includes('unsplash.com')) {
         return fallbackMediaId.thumbnailUrl;
+      }
+      const fbId = fallbackMediaId._id || fallbackMediaId.id;
+      if (fbId) {
+        return `/api/media/${fbId.toString()}/stream`;
       }
     }
   }

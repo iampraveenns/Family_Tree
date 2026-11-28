@@ -105,24 +105,10 @@ export async function ensureAuthSession(forceRefresh = false): Promise<string | 
               return refreshJson.data.accessToken;
             }
           }
+          clearAuthTokens();
         } catch {
           clearAuthTokens();
         }
-      }
-
-      // If no valid tokens exist, initialize session based on selected role
-      try {
-        const preferredRole = localStorage.getItem(SELECTED_ROLE_KEY) || 'ADMIN';
-        const demoRes = await fetch(`/api/auth/demo-session?role=${preferredRole.toLowerCase()}`);
-        if (demoRes.ok) {
-          const demoJson = await demoRes.json();
-          if (demoJson.success && demoJson.data?.accessToken) {
-            setAuthTokens(demoJson.data.accessToken, demoJson.data.refreshToken);
-            return demoJson.data.accessToken;
-          }
-        }
-      } catch {
-        // Fallback gracefully
       }
     } catch (err) {
       console.warn('Session refresh note:', err);

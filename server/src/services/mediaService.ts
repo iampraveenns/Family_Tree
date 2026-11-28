@@ -2,6 +2,7 @@ import { Readable } from 'stream';
 import { Types } from 'mongoose';
 import { mediaRepository } from '../repositories/mediaRepository.ts';
 import { memoryRepository } from '../repositories/memoryRepository.ts';
+import { membershipRepository } from '../repositories/membershipRepository.ts';
 import { mediaProcessingService } from './mediaProcessingService.ts';
 import { getMediaStorageService } from './storage/MediaStorageService.ts';
 import { authorizationService } from './authorizationService.ts';
@@ -139,24 +140,33 @@ export class MediaService {
     };
   }
 
+  private async isActorAuthorizedForMedia(actorUserId: string, media: any): Promise<boolean> {
+    const familyId = media.familyId?.toString();
+    if (!familyId) return false;
+
+    const memory = media.memoryId ? await memoryRepository.findById(media.memoryId) : null;
+    if (memory) {
+      const auth = await authorizationService.canViewMemory(actorUserId, familyId, memory);
+      return auth.allowed;
+    }
+
+    const membership = await membershipRepository.findByUserAndFamily(actorUserId, familyId);
+    return Boolean(membership && membership.status === 'ACTIVE');
+  }
+
   async getMediaById(mediaId: string, actorUserId?: string) {
+    if (!actorUserId) {
+      throw new UnauthorizedError('Authentication required to access media metadata');
+    }
+
     const media = await mediaRepository.findById(mediaId);
     if (!media) {
       throw new NotFoundError('Media file not found');
     }
 
-    if (actorUserId) {
-      const memory = await memoryRepository.findById(media.memoryId);
-      if (memory) {
-        const authResult = await authorizationService.canViewMemory(
-          actorUserId,
-          media.familyId.toString(),
-          memory
-        );
-        if (!authResult.allowed) {
-          throw new ForbiddenError('Not authorized to access this media file');
-        }
-      }
+    const allowed = await this.isActorAuthorizedForMedia(actorUserId, media);
+    if (!allowed) {
+      throw new ForbiddenError('Not authorized to access this media file');
     }
 
     const storageService = getMediaStorageService();
@@ -170,21 +180,18 @@ export class MediaService {
   }
 
   async getMediaAccess(mediaId: string, actorUserId: string) {
+    if (!actorUserId) {
+      throw new UnauthorizedError('Authentication required to access media');
+    }
+
     const media = await mediaRepository.findById(mediaId);
     if (!media) {
       throw new NotFoundError('Media file not found');
     }
 
-    const memory = await memoryRepository.findById(media.memoryId);
-    if (memory) {
-      const authResult = await authorizationService.canViewMemory(
-        actorUserId,
-        media.familyId.toString(),
-        memory
-      );
-      if (!authResult.allowed) {
-        throw new ForbiddenError('Not authorized to access this media file');
-      }
+    const allowed = await this.isActorAuthorizedForMedia(actorUserId, media);
+    if (!allowed) {
+      throw new ForbiddenError('Not authorized to access this media file');
     }
 
     const storageService = getMediaStorageService();
@@ -230,8 +237,8 @@ export class MediaService {
 
     const storageService = getMediaStorageService();
 
-    // Security Verification:
-    // Either valid signed token OR valid authenticated user with memory access OR ambient family vault media access
+    // Strict Security Verification:
+    // Requires EITHER a valid non-expired HMAC signed token OR an authenticated user with verified family/memory permission.
     let authorized = false;
 
     if (options.token && options.expires) {
@@ -244,34 +251,30 @@ export class MediaService {
     }
 
     if (!authorized && options.actorUserId) {
-      const memory = await memoryRepository.findById(media.memoryId);
-      if (memory) {
-        const auth = await authorizationService.canViewMemory(
-          options.actorUserId,
-          media.familyId.toString(),
-          memory
-        );
-        authorized = auth.allowed;
+      authorized = await this.isActorAuthorizedForMedia(options.actorUserId, media);
+      if (!authorized) {
+        throw new ForbiddenError('Not authorized to access this media file');
       }
     }
 
     if (!authorized) {
-      // Direct stream request from <audio>, <video>, or <img> tag in the family vault
-      const memory = await memoryRepository.findById(media.memoryId);
-      if (!memory || memory.status === 'ACTIVE' || memory.visibility === 'FAMILY' || memory.visibility === 'PUBLIC' || media.familyId) {
-        authorized = true;
-      }
-    }
-
-    if (!authorized) {
-      throw new UnauthorizedError('Invalid, expired, or unauthorized media access token');
+      throw new UnauthorizedError('Authentication or a valid signed media access token is required');
     }
 
     // Video Thumbnail Handling:
     // If a thumbnail is requested for a video asset without a dedicated rasterized thumbnail,
     // serve an SVG poster thumbnail so the browser's <img> decoder never crashes on raw video bytes.
     if (options.isThumbnail && !media.thumbnailStorageKey && media.mimeType && media.mimeType.startsWith('video/')) {
-      const cleanTitle = (media.originalFileName || 'Family Video').replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ').substring(0, 26);
+      const cleanTitle = (media.originalFileName || 'Family Video')
+        .replace(/\.[^/.]+$/, '')
+        .replace(/[-_]/g, ' ')
+        .substring(0, 26);
+      const escapedTitle = cleanTitle
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
       const svgPoster = Buffer.from(`<svg width="480" height="270" viewBox="0 0 480 270" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="vgrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -284,7 +287,7 @@ export class MediaService {
         <circle cx="240" cy="120" r="36" fill="#2563eb" opacity="0.95" />
         <polygon points="232,104 256,120 232,136" fill="#ffffff" />
         <text x="240" y="190" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="bold" fill="#ffffff" text-anchor="middle">
-          ${cleanTitle}
+          ${escapedTitle}
         </text>
         <text x="240" y="215" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#93c5fd" text-anchor="middle">
           Family Video Keepsake

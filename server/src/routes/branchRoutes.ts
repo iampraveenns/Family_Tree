@@ -11,9 +11,6 @@ const router = Router({ mergeParams: true });
 
 const conditionalBranchAuth = (permission?: Permission) => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, (err2?: any) => {
@@ -31,9 +28,6 @@ const conditionalBranchScope = (
   action: 'CREATE' | 'UPDATE' | 'DELETE' | 'ARCHIVE' | 'ASSIGN_MANAGER' = 'UPDATE'
 ) => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, async (err2?: any) => {

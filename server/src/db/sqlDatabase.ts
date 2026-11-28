@@ -74,28 +74,35 @@ class SqlDatabase {
         );
       `);
 
-      // Initialize default Master Admin credentials if not present, and update existing default hash if needed
+      // Initialize Master Admin credentials if not present
+      // In production, never seed hardcoded default passwords; require explicit MASTER_ADMIN_INITIAL_PASSWORD env var on fresh DBs.
       try {
-        const defaultMasterHash = '$2b$10$beUfGIBwaGnJVOTtZCGkbuxwhl/n5xh2/dXayqpKGhY47/KpW9ZtC'; // Hash for MasterAdmin@2026
-        const existingSuper = this.db.prepare('SELECT * FROM super_admin_credentials WHERE id = 1').get() as { id: number; email: string; password_hash: string } | undefined;
-        if (!existingSuper) {
-          this.db.prepare(
-            'INSERT INTO super_admin_credentials (id, email, password_hash) VALUES (1, ?, ?)'
-          ).run('superadmin@familyroots.heritage', defaultMasterHash);
-          logger.info('Initialized default Master Admin credentials (MasterAdmin@2026) in SQL database');
-        } else {
-          // If the password hash is still the old SuperAdmin#2026 hash or empty, update to MasterAdmin@2026 default
-          const isOldDefault =
-            existingSuper.password_hash === '$2a$10$wE0vj1N2u1zYF8bI7k8PneOqP9cKpKj9Nkmw4L2fM/gHqZ.eU1Sia' ||
-            existingSuper.password_hash === '$2b$12$.L0Z3YBj2mHWG8w8s9slJO9UTyDwGALuaAa3q7FkafuTwU7d6eorm' ||
-            !existingSuper.password_hash ||
-            bcrypt.compareSync('SuperAdmin#2026', existingSuper.password_hash);
+        const isProduction = process.env.NODE_ENV === 'production';
+        const existingSuper = this.db.prepare('SELECT * FROM super_admin_credentials WHERE id = 1').get() as
+          | { id: number; email: string; password_hash: string }
+          | undefined;
 
-          if (isOldDefault) {
-            this.db.prepare(
-              'UPDATE super_admin_credentials SET password_hash = ? WHERE id = 1'
-            ).run(defaultMasterHash);
-            logger.info('Migrated super_admin_credentials password hash to MasterAdmin@2026 default');
+        if (!existingSuper) {
+          if (isProduction) {
+            const envEmail = (process.env.MASTER_ADMIN_EMAIL || 'superadmin@familyroots.heritage').trim().toLowerCase();
+            const envPassword = (process.env.MASTER_ADMIN_INITIAL_PASSWORD || '').trim();
+            if (envPassword.length >= 12) {
+              const envHash = bcrypt.hashSync(envPassword, 12);
+              this.db
+                .prepare('INSERT INTO super_admin_credentials (id, email, password_hash) VALUES (1, ?, ?)')
+                .run(envEmail, envHash);
+              logger.info('Initialized Master Admin credentials from environment configuration in SQL database');
+            } else {
+              logger.warn(
+                'No Master Admin credentials found in SQL database. Set MASTER_ADMIN_INITIAL_PASSWORD (>= 12 chars) to bootstrap production Master Admin.'
+              );
+            }
+          } else {
+            const defaultMasterHash = '$2b$10$beUfGIBwaGnJVOTtZCGkbuxwhl/n5xh2/dXayqpKGhY47/KpW9ZtC';
+            this.db
+              .prepare('INSERT INTO super_admin_credentials (id, email, password_hash) VALUES (1, ?, ?)')
+              .run('superadmin@familyroots.heritage', defaultMasterHash);
+            logger.info('Initialized development Master Admin credentials in SQL database');
           }
         }
       } catch (seedErr) {

@@ -40,6 +40,12 @@ function SuperAdminRoute({ children }: { children: React.ReactNode }) {
 function FamilyTreeRoute({ children }: { children: React.ReactNode }) {
   const role = typeof localStorage !== 'undefined' ? (localStorage.getItem('familyroots_user_role') || '').toUpperCase() : '';
   const isImpersonating = typeof localStorage !== 'undefined' && localStorage.getItem('familyroots_master_impersonation');
+  const token = typeof localStorage !== 'undefined' ? getAuthToken() : null;
+  const hasRefresh = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem('familyroots_refresh_token'));
+
+  if (!token && !hasRefresh) {
+    return <Navigate to="/" replace />;
+  }
   if (role === 'SUPER_ADMIN' && !isImpersonating) {
     return <Navigate to="/master-admin/dashboard" replace />;
   }
@@ -51,18 +57,22 @@ export default function App() {
     let mounted = true;
     async function initApp() {
       const path = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
-      const isMasterRoute =
+      const isAuthOrMasterRoute =
+        path === '/' ||
+        path === '/login' ||
+        path === '/register' ||
+        path === '/signup' ||
         path.startsWith('/access/masteradmin') ||
         path.startsWith('/auth/masteradmin') ||
         path.startsWith('/auth/masterlogin') ||
         path.startsWith('/masterlogin') ||
         path.startsWith('/master-admin') ||
         path.startsWith('/super-admin');
-      if (isMasterRoute) {
+      if (isAuthOrMasterRoute) {
         return;
       }
-      await ensureAuthSession();
-      if (mounted) {
+      const token = await ensureAuthSession();
+      if (mounted && token) {
         await useFamilyStore.getState().fetchFamilyTree();
       }
     }

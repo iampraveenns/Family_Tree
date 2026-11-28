@@ -128,26 +128,21 @@ export class AuthController {
 
   async getDemoSession(req: Request, res: Response, next: NextFunction) {
     try {
+      if (process.env.NODE_ENV === 'production') {
+        throw new ForbiddenError('Demo sessions are disabled in production. Please sign in with valid credentials.');
+      }
+
       const ip = req.ip || req.socket.remoteAddress;
       const userAgent = req.get('user-agent');
       const requestedRole = ((req.query.role as string) || req.body?.role || 'ADMIN').toUpperCase();
-      let role = Role.ADMIN;
-      let password = 'FamilyRoots#2026';
+
       if (requestedRole === 'SUPER_ADMIN' || requestedRole === 'SUPERADMIN') {
-        role = Role.SUPER_ADMIN;
-        password = 'MasterAdmin@2026';
-      } else if (requestedRole === 'VIEWER') {
-        role = Role.VIEWER;
+        throw new ForbiddenError('Master Admin access requires valid credentials and cannot use demo sessions.');
       }
 
+      const role = requestedRole === 'VIEWER' ? Role.VIEWER : Role.ADMIN;
       const { email } = await authService.ensureDemoUser(role);
-
-      const result = await authService.login({
-        email,
-        password,
-        ip,
-        userAgent,
-      });
+      const result = await authService.createDemoSessionForRole(email, role, { ip, userAgent });
 
       sendSuccess(res, { ...result, role }, `${role} demo session initialized`);
     } catch (error) {

@@ -13,9 +13,6 @@ const router = Router({ mergeParams: true });
 
 const requireAdminRelationshipAuth = () => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, (err2?: any) => {
@@ -28,9 +25,6 @@ const requireAdminRelationshipAuth = () => {
 
 const requireReadRelationshipAuth = () => {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.headers.authorization) {
-      return next();
-    }
     return requireAuthentication(req, res, (err?: any) => {
       if (err) return next(err);
       return requireFamilyMembership(req, res, (err2?: any) => {

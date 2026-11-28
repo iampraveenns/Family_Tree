@@ -2,7 +2,7 @@ import express, { Express } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { requestLogger } from './middleware/requestLogger.ts';
-import { standardLimiter } from './middleware/rateLimiter.ts';
+import { standardLimiter, authLimiter } from './middleware/rateLimiter.ts';
 import { authenticate } from './middleware/auth.ts';
 import { errorHandler } from './middleware/errorHandler.ts';
 import { NotFoundError } from './utils/errors.ts';
@@ -85,10 +85,14 @@ export function createApp(): Express {
   app.all(['/access/masteradmin', '/masterlogin', '/auth/masterlogin', '/auth/masteradmin'], (req, res, next) => {
     const hasQueryCreds = Boolean(req.query?.email || req.query?.identifier || req.query?.password);
     if (req.method === 'POST' || (req.method === 'GET' && hasQueryCreds)) {
-      import('./controllers/authController.ts').then(({ authController }) => {
-        authController.masterLogin(req, res, next);
-      }).catch(next);
-      return;
+      return authLimiter(req, res, (limitErr?: any) => {
+        if (limitErr) return next(limitErr);
+        import('./controllers/authController.ts')
+          .then(({ authController }) => {
+            authController.masterLogin(req, res, next);
+          })
+          .catch(next);
+      });
     }
     next();
   });
