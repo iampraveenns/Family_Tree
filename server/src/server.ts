@@ -26,7 +26,8 @@ async function startServer(): Promise<void> {
 
 if (process.argv[1]?.endsWith('server.ts')) {
   startServer().catch((err) => {
-    logger.error({ err }, 'Failed to start standalone server');
+    const safeMessage = err instanceof Error ? err.message : String(err);
+    logger.error({ error: safeMessage }, 'Failed to start standalone server');
     process.exit(1);
   });
 }

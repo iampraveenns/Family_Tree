@@ -14,6 +14,8 @@ export const getHealth = (req: Request, res: Response) => {
     database: {
       connected: dbStatus.isConnected,
       status: dbStatus.isConnected ? 'connected' : 'offline_fallback',
+      provider: dbStatus.provider,
+      name: dbStatus.name ?? null,
     },
   });
 };

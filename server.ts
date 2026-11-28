@@ -82,6 +82,7 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  logger.error({ err }, 'Failed to start FamilyRoots application server');
+  const safeMessage = err instanceof Error ? err.message : String(err);
+  logger.error({ error: safeMessage }, 'Failed to start FamilyRoots application server');
   process.exit(1);
 });

@@ -75,6 +75,16 @@ const envSchema = z.object({
   STORAGE_SIGNED_URL_EXPIRES_SECONDS: z.coerce.number().default(3600), // 1 hour access token
 });
 
+export function validateMongoUri(uri: string | undefined, nodeEnv: string): string {
+  const trimmed = (uri || '').trim();
+  if (nodeEnv === 'production' && !trimmed) {
+    throw new Error(
+      'FATAL DATABASE ERROR: MONGODB_URI environment variable is required in production.'
+    );
+  }
+  return trimmed;
+}
+
 export const parseEnv = (rawEnv: Record<string, string | undefined> = process.env) => {
   const result = envSchema.safeParse(rawEnv);
 
@@ -92,10 +102,12 @@ export const parseEnv = (rawEnv: Record<string, string | undefined> = process.en
 
   const data = result.data;
   const resolvedJwtSecret = validateJwtSecret(data.JWT_SECRET, data.NODE_ENV);
+  const resolvedMongoUri = validateMongoUri(data.MONGODB_URI, data.NODE_ENV);
 
   return {
     ...data,
     JWT_SECRET: resolvedJwtSecret,
+    MONGODB_URI: resolvedMongoUri,
   };
 };
 

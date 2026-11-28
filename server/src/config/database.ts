@@ -2,11 +2,18 @@ import mongoose from 'mongoose';
 import { config } from './index.ts';
 import { logger } from '../utils/logger.ts';
 
+export type DatabaseProvider = 'atlas' | 'in-memory' | 'external' | 'disconnected';
+
 interface DatabaseStatus {
   isConnected: boolean;
   readyState: number;
+  provider: DatabaseProvider;
   host?: string;
   name?: string;
+}
+
+export function redactMongoUris(message: string): string {
+  return message.replace(/mongodb(?:\+srv)?:\/\/[^\s'"`<>]+/gi, '[REDACTED_MONGODB_URI]');
 }
 
 class Database {
@@ -29,12 +36,12 @@ class Database {
 
   private setupListeners(): void {
     mongoose.connection.on('connected', () => {
-      logger.info({ host: mongoose.connection.host, db: mongoose.connection.name }, 'MongoDB connected successfully');
+      logger.info({ db: mongoose.connection.name }, 'MongoDB connected successfully');
     });
 
     mongoose.connection.on('error', (err) => {
       if (mongoose.connection.readyState === 1) {
-        logger.warn({ err: err.message }, 'MongoDB connection warning');
+        logger.warn({ err: redactMongoUris(err.message) }, 'MongoDB connection warning');
       }
     });
 
@@ -52,15 +59,16 @@ class Database {
         },
       });
       const memoryUri = this.memoryServer.getUri();
-      logger.info({ uri: memoryUri }, 'Embedded MongoDB Memory Server active. Connecting Mongoose...');
+      logger.info('Embedded MongoDB Memory Server active. Connecting Mongoose...');
       await mongoose.connect(memoryUri);
       this.isConnecting = false;
       return true;
     } catch (memErr: unknown) {
       this.isConnecting = false;
-      const memMsg = memErr instanceof Error ? memErr.message : 'Memory server error';
-      logger.error({ error: memMsg }, 'Failed to initialize MongoDB Memory Server');
-      return false;
+      const errorObj = memErr instanceof Error ? memErr : new Error('MongoDB Memory Server initialization error');
+      errorObj.message = redactMongoUris(errorObj.message);
+      logger.error({ error: errorObj.message }, 'Failed to initialize MongoDB Memory Server');
+      throw errorObj;
     }
   }
 
@@ -75,26 +83,68 @@ class Database {
 
     this.isConnecting = true;
 
-    // If no custom external MONGODB_URI is provided in process.env, boot embedded Memory Server directly
-    const hasCustomExternalUri = Boolean(process.env.MONGODB_URI && process.env.MONGODB_URI.trim().length > 0);
-    if (!hasCustomExternalUri) {
-      logger.info('Bootstrapping embedded MongoDB Memory Server for application...');
+    const mongoUri = (process.env.MONGODB_URI || '').trim();
+    const nodeEnv = (process.env.NODE_ENV || config.NODE_ENV || 'development').trim().toLowerCase();
+
+    if (!mongoUri) {
+      if (nodeEnv === 'production') {
+        this.isConnecting = false;
+        const missingUriError = new Error(
+          'MONGODB_URI environment variable is required in production. Startup aborted.'
+        );
+        logger.error({ error: missingUriError.message }, 'Missing required MONGODB_URI in production');
+        throw missingUriError;
+      }
+
+      if (nodeEnv !== 'development' && nodeEnv !== 'test') {
+        this.isConnecting = false;
+        const missingUriError = new Error(
+          `MONGODB_URI environment variable is required when NODE_ENV=${nodeEnv}. Startup aborted.`
+        );
+        logger.error({ error: missingUriError.message }, 'Missing required MONGODB_URI');
+        throw missingUriError;
+      }
+
+      logger.info('MONGODB_URI is not configured; bootstrapping embedded MongoDB Memory Server for local development/tests...');
       return this.connectMemoryServer();
     }
 
-    // Attempt connecting to explicitly configured URI
+    // Attempt connecting to explicitly configured external MongoDB cluster (no silent fallback)
     try {
-      const sanitizedUri = config.MONGODB_URI.replace(/\/\/.*@/, '//<credentials>@');
-      logger.info({ uri: sanitizedUri }, 'Connecting to external MongoDB...');
-      await mongoose.connect(config.MONGODB_URI, {
-        serverSelectionTimeoutMS: 2000,
-        connectTimeoutMS: 3000,
+      logger.info('Connecting to external MongoDB cluster configured via MONGODB_URI...');
+      await mongoose.connect(mongoUri, {
+        serverSelectionTimeoutMS: 10000,
+        connectTimeoutMS: 10000,
       });
       this.isConnecting = false;
       return true;
-    } catch {
-      logger.info('External MongoDB URI unreachable, fallback to embedded MongoDB Memory Server...');
-      return this.connectMemoryServer();
+    } catch (err: unknown) {
+      this.isConnecting = false;
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      errorObj.message = redactMongoUris(errorObj.message);
+
+      const serverErrors: Array<{ server: string; error: string }> = [];
+      const reason = (err as { reason?: { servers?: Map<string, { error?: Error }> } })?.reason;
+      if (reason?.servers && typeof reason.servers.entries === 'function') {
+        for (const [serverAddr, desc] of reason.servers.entries()) {
+          if (desc?.error?.message) {
+            serverErrors.push({
+              server: serverAddr,
+              error: redactMongoUris(`${desc.error.name || 'Error'}: ${desc.error.message}`),
+            });
+          }
+        }
+      }
+
+      logger.error(
+        {
+          errorName: errorObj.name,
+          errorMessage: errorObj.message,
+          ...(serverErrors.length > 0 ? { serverErrors } : {}),
+        },
+        'Failed to connect to external MongoDB cluster'
+      );
+      throw errorObj;
     }
   }
 
@@ -110,12 +160,75 @@ class Database {
     }
   }
 
+  private resolveProvider(isConnected: boolean): DatabaseProvider {
+    if (!isConnected) {
+      return 'disconnected';
+    }
+
+    const activeHosts: string[] = [];
+    if (mongoose.connection.host) {
+      activeHosts.push(mongoose.connection.host);
+    }
+
+    try {
+      const client =
+        typeof mongoose.connection.getClient === 'function'
+          ? (mongoose.connection.getClient() as {
+              options?: { srvHost?: string; hosts?: Array<{ host?: string; toString?: () => string }> };
+              topology?: { description?: { servers?: Map<string, unknown> } };
+            })
+          : undefined;
+
+      if (client?.options?.srvHost) {
+        activeHosts.push(client.options.srvHost);
+      }
+      if (Array.isArray(client?.options?.hosts)) {
+        for (const h of client.options.hosts) {
+          if (h?.host) activeHosts.push(h.host);
+          else if (typeof h?.toString === 'function') activeHosts.push(h.toString());
+        }
+      }
+      const serversMap = client?.topology?.description?.servers;
+      if (serversMap && typeof serversMap.keys === 'function') {
+        for (const addr of serversMap.keys()) {
+          activeHosts.push(addr);
+        }
+      }
+    } catch {
+      // Ignore if underlying MongoClient topology is unavailable
+    }
+
+    const normalizedHosts = activeHosts.map((h) => h.toLowerCase());
+    if (normalizedHosts.some((h) => /\.mongodb\.net(?::\d+)?$/i.test(h))) {
+      return 'atlas';
+    }
+
+    if (this.memoryServer !== null) {
+      return 'in-memory';
+    }
+
+    const isLoopback =
+      normalizedHosts.length > 0 &&
+      normalizedHosts.every((h) => /^(?:127\.0\.0\.1|localhost|::1|\[::1\])(?::\d+)?$/.test(h));
+    if (isLoopback) {
+      return 'in-memory';
+    }
+
+    return 'external';
+  }
+
   public getStatus(): DatabaseStatus {
+    const isConnected = mongoose.connection.readyState === 1;
+    const dbName = isConnected
+      ? mongoose.connection.db?.databaseName || mongoose.connection.name || undefined
+      : undefined;
+
     return {
-      isConnected: mongoose.connection.readyState === 1,
+      isConnected,
       readyState: mongoose.connection.readyState,
-      host: mongoose.connection.host || undefined,
-      name: mongoose.connection.name || undefined,
+      provider: this.resolveProvider(isConnected),
+      host: isConnected ? mongoose.connection.host || undefined : undefined,
+      name: dbName,
     };
   }
 }

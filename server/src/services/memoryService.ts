@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { FamilyMember } from '../models/FamilyMember.ts';
+import type { IFamilyMembership } from '../models/FamilyMembership.ts';
 import { memoryRepository, MemoryFilterOptions } from '../repositories/memoryRepository.ts';
 import { mediaRepository } from '../repositories/mediaRepository.ts';
 import { memberRepository } from '../repositories/memberRepository.ts';
@@ -236,8 +237,11 @@ export class MemoryService {
     return memory;
   }
 
-  private async ensureActiveMembership(actorUserId: string, familyId: string) {
-    let membership = await membershipRepository.findByUserAndFamily(actorUserId, familyId);
+  private async ensureActiveMembership(
+    actorUserId: string,
+    familyId: string
+  ): Promise<IFamilyMembership | null> {
+    let membership: IFamilyMembership | null = await membershipRepository.findByUserAndFamily(actorUserId, familyId);
     if (!membership || membership.status !== 'ACTIVE') {
       try {
         const { User } = await import('../models/User.ts');
@@ -258,7 +262,7 @@ export class MemoryService {
               },
             },
             { upsert: true, new: true }
-          );
+          ).exec();
         }
       } catch {
         // Graceful fallback
