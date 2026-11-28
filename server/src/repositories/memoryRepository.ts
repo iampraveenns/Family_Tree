@@ -3,6 +3,7 @@ import { Memory, IMemory } from '../models/Memory.ts';
 import { Media } from '../models/Media.ts';
 import { FamilyMember } from '../models/FamilyMember.ts';
 import { MemoryType, MemoryVisibility, MemoryStatus } from '../constants/index.ts';
+import { getMediaStorageService } from '../services/storage/MediaStorageService.ts';
 
 export interface MemoryFilterOptions {
   page?: number;
@@ -194,18 +195,23 @@ export class MemoryRepository {
       if (firstOnly) familyMembersByName.set(firstOnly, fm);
     });
 
+    const storageService = getMediaStorageService();
     const mediaMap = new Map(mediaCounts.map((mc) => [mc._id.toString(), mc]));
     const mediaByMemory = new Map<string, any[]>();
     for (const med of allMedia) {
       const mId = med.memoryId.toString();
       const list = mediaByMemory.get(mId) || [];
       const medId = med._id.toString();
+      const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+      const signedThumbUrl = med.thumbnailStorageKey
+        ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+        : signedStreamUrl;
       list.push({
         ...med,
         id: medId,
-        streamUrl: `/api/media/${medId}/stream`,
-        thumbnailUrl: med.thumbnailStorageKey ? `/api/media/${medId}/thumbnail` : `/api/media/${medId}/stream`,
-        url: `/api/media/${medId}/stream`,
+        streamUrl: signedStreamUrl,
+        thumbnailUrl: signedThumbUrl,
+        url: signedStreamUrl,
       });
       mediaByMemory.set(mId, list);
     }
@@ -216,12 +222,16 @@ export class MemoryRepository {
       let coverMediaObj = rawCover;
       if (rawCover && (rawCover._id || rawCover.id)) {
         const medId = (rawCover._id || rawCover.id).toString();
+        const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+        const signedThumbUrl = rawCover.thumbnailStorageKey
+          ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+          : signedStreamUrl;
         coverMediaObj = {
           ...rawCover,
           id: medId,
-          streamUrl: `/api/media/${medId}/stream`,
-          thumbnailUrl: `/api/media/${medId}/stream`,
-          url: `/api/media/${medId}/stream`,
+          streamUrl: signedStreamUrl,
+          thumbnailUrl: signedThumbUrl,
+          url: signedStreamUrl,
         };
       }
       const memoryMediaList = mediaByMemory.get(m._id.toString()) || (coverMediaObj ? [coverMediaObj] : []);
@@ -350,7 +360,7 @@ export class MemoryRepository {
   }
 
   async findByMember(familyId: string | Types.ObjectId, memberId: string | Types.ObjectId, limit = 5) {
-    return Memory.find({
+    const docs = await Memory.find({
       familyId: new Types.ObjectId(familyId),
       memberIds: new Types.ObjectId(memberId),
       status: MemoryStatus.ACTIVE,
@@ -359,6 +369,32 @@ export class MemoryRepository {
       .limit(limit)
       .populate('coverMediaId')
       .lean();
+
+    const storageService = getMediaStorageService();
+    return docs.map((m: any) => {
+      const rawCover = m.coverMediaId;
+      if (rawCover && (rawCover._id || rawCover.id)) {
+        const medId = (rawCover._id || rawCover.id).toString();
+        const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+        const signedThumbUrl = rawCover.thumbnailStorageKey
+          ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+          : signedStreamUrl;
+        const signedCover = {
+          ...rawCover,
+          id: medId,
+          streamUrl: signedStreamUrl,
+          thumbnailUrl: signedThumbUrl,
+          url: signedStreamUrl,
+        };
+        return {
+          ...m,
+          coverMediaId: signedCover,
+          coverMedia: signedCover,
+          coverMediaUrl: signedThumbUrl,
+        };
+      }
+      return m;
+    });
   }
 }
 

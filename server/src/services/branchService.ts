@@ -7,6 +7,7 @@ import { IBranch } from '../models/Branch.ts';
 import { ConflictError, NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.ts';
 import { AuditAction, ErrorCode, BranchVisibility } from '../constants/index.ts';
 import { ServiceContext } from './familyService.ts';
+import { getMediaStorageService } from './storage/MediaStorageService.ts';
 
 export interface CreateBranchInput {
   name: string;
@@ -315,16 +316,21 @@ export class BranchService {
         dateOfBirth: m.dateOfBirth,
         dateOfDeath: m.dateOfDeath,
       })),
-      recentMemories: memories.map((mem: any) => ({
-        id: mem._id.toString(),
-        title: mem.title,
-        description: mem.description,
-        memoryType: mem.memoryType,
-        eventDate: mem.eventDate,
-        eventDateApprox: mem.eventDateApprox,
-        location: mem.location,
-        coverMediaUrl: mem.coverMediaId ? `/api/media/${mem.coverMediaId._id || mem.coverMediaId}/stream` : undefined,
-      })),
+      recentMemories: memories.map((mem: any) => {
+        const coverId = mem.coverMediaId ? (mem.coverMediaId._id || mem.coverMediaId).toString() : null;
+        return {
+          id: mem._id.toString(),
+          title: mem.title,
+          description: mem.description,
+          memoryType: mem.memoryType,
+          eventDate: mem.eventDate,
+          eventDateApprox: mem.eventDateApprox,
+          location: mem.location,
+          coverMediaUrl: coverId
+            ? getMediaStorageService().generateSignedUrl(coverId, { isThumbnail: false })
+            : undefined,
+        };
+      }),
       recentEvents: events.map((e: any) => ({
         id: e._id.toString(),
         title: e.title,

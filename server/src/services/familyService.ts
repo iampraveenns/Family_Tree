@@ -6,7 +6,7 @@ import { auditService } from './auditService.ts';
 import { Family, IFamily } from '../models/Family.ts';
 import { NotFoundError, ValidationError } from '../utils/errors.ts';
 import { AuditAction, ErrorCode, Role, DEFAULT_ROLE_PERMISSIONS } from '../constants/index.ts';
-import { sqlDatabase } from '../db/sqlDatabase.ts';
+import { customerTenantRepository } from '../repositories/customerTenantRepository.ts';
 
 export interface ServiceContext {
   userId?: string;
@@ -70,11 +70,11 @@ export class FamilyService {
 
     // Enforce Master Admin lockdown: prevent renaming provisioned family trees by regular admins
     if (data.name) {
-      const sqlCustomer = sqlDatabase.getCustomerByFamilyTreeId(familyId);
-      if (sqlCustomer) {
+      const tenant = await customerTenantRepository.findByFamilyTreeId(familyId);
+      if (tenant) {
         const isSuperAdmin = context?.role === Role.SUPER_ADMIN || (context as any)?.userRole === Role.SUPER_ADMIN;
         if (!isSuperAdmin) {
-          data.name = sqlCustomer.family_tree_name;
+          data.name = tenant.familyTreeName;
         }
       }
     }

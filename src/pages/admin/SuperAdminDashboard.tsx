@@ -27,7 +27,15 @@ import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { Modal } from '../../components/ui/Modal.tsx';
-import { authenticatedFetch, setAuthTokens, getAuthToken } from '../../utils/api.ts';
+import {
+  authenticatedFetch,
+  setAuthTokens,
+  getAuthToken,
+  clearAuthTokens,
+  saveMasterAdminSession,
+  hasMasterAdminBackupSession,
+  restoreMasterAdminSession,
+} from '../../utils/api.ts';
 import { useToastStore } from '../../stores/useToastStore.ts';
 import { useFamilyStore } from '../../stores/useFamilyStore.ts';
 
@@ -98,14 +106,28 @@ export const SuperAdminDashboard: React.FC = () => {
     };
   };
 
-  const fetchSuperAccount = async () => {
+  const handleUnauthorizedMasterSession = () => {
+    clearAuthTokens();
+    localStorage.removeItem('familyroots_user_role');
+    localStorage.removeItem('familyroots_master_impersonation');
+    navigate('/access/masteradmin', { replace: true });
+  };
+
+  const fetchSuperAccount = async (): Promise<boolean> => {
     try {
       const res = await authenticatedFetch('/api/super-admin/account');
+      if (res.status === 401 || res.status === 403) {
+        handleUnauthorizedMasterSession();
+        return false;
+      }
       const json = await res.json();
       if (res.ok && json.success && json.data?.email) {
         setSuperEmailInput(json.data.email);
       }
-    } catch {}
+      return res.ok;
+    } catch {
+      return false;
+    }
   };
 
   const handleCustomerIdChange = (val: string) => {
@@ -117,10 +139,14 @@ export const SuperAdminDashboard: React.FC = () => {
     }
   };
 
-  const fetchCustomers = async () => {
+  const fetchCustomers = async (): Promise<boolean> => {
     setIsLoading(true);
     try {
       const res = await authenticatedFetch('/api/super-admin/customers');
+      if (res.status === 401 || res.status === 403) {
+        handleUnauthorizedMasterSession();
+        return false;
+      }
       const json = await res.json();
       if (res.ok && json.success && Array.isArray(json.data)) {
         if (json.data.length === 0) {
@@ -152,53 +178,42 @@ export const SuperAdminDashboard: React.FC = () => {
           setAdminCode(nextCodes.adminCode);
           setViewerLoginCode(nextCodes.viewerCode);
         }
-      } else {
-        if (customers.length === 0) {
-          setCustomers([{
-            customer_id: 'CUST-1001',
-            customer_name: 'Kiran Pattara',
-            customer_email: 'admin@pattara.heritage',
-            admin_code: 'ADM-1001',
-            admin_email: 'admin@pattara.heritage',
-            viewer_login_code: 'VIEW-1001',
-            family_tree_name: 'Pattara Family',
-            family_tree_id: 'fam_default_1001',
-            created_time: new Date().toISOString(),
-            member_count: 5,
-            memory_count: 0,
-          }]);
-        }
+        return true;
       }
+      return false;
     } catch {
-      if (customers.length === 0) {
-        setCustomers([{
-          customer_id: 'CUST-1001',
-          customer_name: 'Kiran Pattara',
-          customer_email: 'admin@pattara.heritage',
-          admin_code: 'ADM-1001',
-          admin_email: 'admin@pattara.heritage',
-          viewer_login_code: 'VIEW-1001',
-          family_tree_name: 'Pattara Family',
-          family_tree_id: 'fam_default_1001',
-          created_time: new Date().toISOString(),
-          member_count: 5,
-          memory_count: 0,
-        }]);
-      }
+      return false;
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
+    // If returning from tree impersonation (e.g. via browser Back or header link), restore Master Admin JWT first
+    if (hasMasterAdminBackupSession()) {
+      restoreMasterAdminSession();
+      localStorage.removeItem('familyroots_master_impersonation');
+    }
+
     const role = typeof localStorage !== 'undefined' ? (localStorage.getItem('familyroots_user_role') || '').toUpperCase() : '';
     const token = typeof localStorage !== 'undefined' ? getAuthToken() : null;
-    if (role !== 'SUPER_ADMIN' || !token) {
+    const hasRefresh = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem('familyroots_refresh_token'));
+    if (role !== 'SUPER_ADMIN' || (!token && !hasRefresh)) {
       navigate('/access/masteradmin', { replace: true });
       return;
     }
-    fetchCustomers();
-    fetchSuperAccount();
+
+    let active = true;
+    (async () => {
+      const ok = await fetchCustomers();
+      if (active && ok) {
+        await fetchSuperAccount();
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, [navigate]);
 
   const handleOpenSettings = () => {
@@ -281,6 +296,8 @@ export const SuperAdminDashboard: React.FC = () => {
           json.data?.customer?.family_tree_id ||
           cust.family_tree_id;
 
+        // Preserve the Master Admin JWT & refresh token before switching into impersonated Customer Admin session
+        saveMasterAdminSession();
         setAuthTokens(json.data.accessToken, json.data.refreshToken);
         localStorage.setItem(
           'familyroots_master_impersonation',

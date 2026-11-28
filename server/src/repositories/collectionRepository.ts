@@ -265,7 +265,9 @@ export class CollectionRepository {
           });
         }
       } catch {
-        coverImageUrl = `/api/media/${col.coverMediaId}/stream`;
+        coverImageUrl = storageService.generateSignedUrl(col.coverMediaId.toString(), {
+          isThumbnail: false,
+        });
       }
     }
 
@@ -288,11 +290,32 @@ export class CollectionRepository {
       people: Array.from(personMap.values()),
       dateRange,
       coverImageUrl,
-      memories: memories.map((m: any) => ({
-        ...m,
-        id: m._id.toString(),
-        coverMedia: m.coverMediaId,
-      })),
+      memories: memories.map((m: any) => {
+        const rawCover = m.coverMediaId;
+        let signedCover = rawCover;
+        let signedCoverUrl: string | undefined;
+        if (rawCover && (rawCover._id || rawCover.id)) {
+          const medId = (rawCover._id || rawCover.id).toString();
+          const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+          const signedThumbUrl = rawCover.thumbnailStorageKey
+            ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+            : signedStreamUrl;
+          signedCover = {
+            ...rawCover,
+            id: medId,
+            streamUrl: signedStreamUrl,
+            thumbnailUrl: signedThumbUrl,
+            url: signedStreamUrl,
+          };
+          signedCoverUrl = signedThumbUrl;
+        }
+        return {
+          ...m,
+          id: m._id.toString(),
+          coverMedia: signedCover,
+          coverMediaUrl: signedCoverUrl,
+        };
+      }),
     };
   }
 }

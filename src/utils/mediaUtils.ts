@@ -170,18 +170,18 @@ export function getMemoryCoverUrl(memory: Memory | any): string | null {
     if (url) return url;
   }
 
-  // From coverMediaId
-  if (memory.coverMediaId) {
-    const url = resolveMediaStreamUrl(memory.coverMediaId, memory.coverMediaId, false);
-    if (url) return url;
-  }
-
-  // From media array
+  // From media array (contains signed streamUrl/thumbnailUrl)
   if (Array.isArray(memory.media) && memory.media.length > 0) {
     for (const item of memory.media) {
       const url = resolveMediaStreamUrl(item, undefined, false);
       if (url) return url;
     }
+  }
+
+  // Fallback to coverMediaId
+  if (memory.coverMediaId) {
+    const url = resolveMediaStreamUrl(memory.coverMediaId, memory.coverMediaId, false);
+    if (url) return url;
   }
 
   return null;

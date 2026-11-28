@@ -8,6 +8,7 @@ import { MemoryVisibility, MemoryStatus, EventVisibility, Role, normalizeRole } 
 import { ServiceContext } from './familyService.ts';
 import { membershipRepository } from '../repositories/membershipRepository.ts';
 import { auditRepository } from '../repositories/auditRepository.ts';
+import { getMediaStorageService } from './storage/MediaStorageService.ts';
 
 export interface GlobalSearchFilters {
   q?: string;
@@ -453,7 +454,8 @@ export class SearchService {
 
       let coverMediaUrl: string | undefined = undefined;
       if (m.coverMediaId) {
-        coverMediaUrl = `/api/media/${m.coverMediaId._id || m.coverMediaId}/stream`;
+        const coverId = (m.coverMediaId._id || m.coverMediaId).toString();
+        coverMediaUrl = getMediaStorageService().generateSignedUrl(coverId, { isThumbnail: false });
       }
 
       return {

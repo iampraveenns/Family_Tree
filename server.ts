@@ -16,11 +16,11 @@ async function bootstrap() {
   // Dynamic data architecture: Family trees build dynamically from real user accounts.
   logger.info('Dynamic data architecture active: No hardcoded trees seeded.');
 
-  // Initialize three-tier authentication, SQL database table, and pre-seeded accounts
+  // Initialize three-tier authentication and MongoDB tenant synchronization
   try {
     const { authService } = await import('./server/src/services/authService.ts');
     await authService.ensureThreeTierSeed();
-    logger.info('Three-tier authentication & SQLite database verified and ready.');
+    logger.info('Three-tier authentication & MongoDB tenant data verified and ready.');
   } catch (demoErr) {
     logger.info({ demoErr }, 'Three-tier initialization note');
   }

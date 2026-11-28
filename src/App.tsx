@@ -1,7 +1,12 @@
 import React, { useEffect, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useFamilyStore } from './stores/useFamilyStore.ts';
-import { ensureAuthSession, getAuthToken } from './utils/api.ts';
+import {
+  ensureAuthSession,
+  getAuthToken,
+  hasMasterAdminBackupSession,
+  restoreMasterAdminSession,
+} from './utils/api.ts';
 import { ThemeProvider } from './components/ui/ThemeProvider.tsx';
 import { ToastContainer } from './components/ui/ToastContainer.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
@@ -27,10 +32,16 @@ function RouteFallback() {
 }
 
 function SuperAdminRoute({ children }: { children: React.ReactNode }) {
+  if (typeof localStorage !== 'undefined' && hasMasterAdminBackupSession()) {
+    restoreMasterAdminSession();
+    localStorage.removeItem('familyroots_master_impersonation');
+  }
+
   const role = typeof localStorage !== 'undefined' ? (localStorage.getItem('familyroots_user_role') || '').toUpperCase() : '';
   const token = typeof localStorage !== 'undefined' ? getAuthToken() : null;
+  const hasRefresh = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem('familyroots_refresh_token'));
 
-  if (role !== 'SUPER_ADMIN' || !token) {
+  if (role !== 'SUPER_ADMIN' || (!token && !hasRefresh)) {
     return <Navigate to="/access/masteradmin" replace />;
   }
 

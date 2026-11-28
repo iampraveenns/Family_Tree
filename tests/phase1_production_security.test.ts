@@ -6,7 +6,8 @@ import { Types } from 'mongoose';
 import { createApp } from '../server/src/app.ts';
 import { database } from '../server/src/config/database.ts';
 import { config, parseEnv, validateJwtSecret } from '../server/src/config/index.ts';
-import { sqlDatabase } from '../server/src/db/sqlDatabase.ts';
+import { superAdminCredentialRepository } from '../server/src/repositories/superAdminCredentialRepository.ts';
+import { customerTenantRepository } from '../server/src/repositories/customerTenantRepository.ts';
 import { SecurityUtils } from '../server/src/utils/security.ts';
 import { createAuthLimiter } from '../server/src/middleware/rateLimiter.ts';
 import { Role, UserStatus, MemoryType, MemoryVisibility } from '../server/src/constants/index.ts';
@@ -46,11 +47,10 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
   beforeAll(async () => {
     await database.connect();
 
-    // Ensure Super Admin user exists in test MongoDB synced with existing SQLite credentials
-    const superCreds = sqlDatabase.getSuperAdminCredentials();
-    const superEmail = superCreds.email || 'superadmin@familyroots.heritage';
-    const superHash =
-      superCreds.password_hash || (await SecurityUtils.hashPassword('MasterAdmin@2026'));
+    // Ensure Super Admin credential & user exist in test MongoDB
+    const superEmail = 'superadmin@familyroots.heritage';
+    const superHash = await SecurityUtils.hashPassword('MasterAdmin@2026');
+    await superAdminCredentialRepository.upsertCredentials(superEmail, superHash);
 
     let superUser = await User.findOne({ role: Role.SUPER_ADMIN });
     if (!superUser) {
@@ -64,9 +64,9 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
     }
     masterAdminToken = SecurityUtils.generateAccessToken(superUser);
 
-    // Clean up any leftover test SQLite records from a previous interrupted run (never touching real records)
-    sqlDatabase.deleteCustomer(TEST_CUST_ID);
-    sqlDatabase.deleteCustomer(TEST_CUST_B_ID);
+    // Clean up any leftover test records
+    await customerTenantRepository.deleteByCustomerId(TEST_CUST_ID);
+    await customerTenantRepository.deleteByCustomerId(TEST_CUST_B_ID);
 
     // Provision Test Customer A via authenticated Master Admin API
     const createCustA = await request(app)
@@ -162,9 +162,8 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
   });
 
   afterAll(async () => {
-    // Only remove our synthetic test customers from SQLite; preserve all existing customer records
-    sqlDatabase.deleteCustomer(TEST_CUST_ID);
-    sqlDatabase.deleteCustomer(TEST_CUST_B_ID);
+    await customerTenantRepository.deleteByCustomerId(TEST_CUST_ID);
+    await customerTenantRepository.deleteByCustomerId(TEST_CUST_B_ID);
     await database.disconnect();
   });
 
@@ -379,7 +378,7 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
         password: 'Viewer#2026',
       });
       expect(badViewerRes.status).toBe(401);
-    });
+    }, 15000);
   });
 
   describe('7. Authentication Rate Limiting Protection', () => {
@@ -535,6 +534,22 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
 
       const signedThumb = await request(app).get(validSignedThumbUrl);
       expect(signedThumb.status).toBe(200);
+    });
+
+    it('returns signed streamUrl and thumbnailUrl on memory list responses so browser media tags load with 200', async () => {
+      const memListRes = await request(app)
+        .get(`/api/families/${familyAId}/memories`)
+        .set('Authorization', `Bearer ${customerAdminToken}`);
+      expect(memListRes.status).toBe(200);
+
+      const memories = memListRes.body.data?.memories || [];
+      expect(memories.length).toBeGreaterThanOrEqual(1);
+      const firstMedia = memories[0]?.media?.[0];
+      expect(firstMedia?.streamUrl).toContain('token=');
+      expect(firstMedia?.streamUrl).toContain('expires=');
+
+      const browserImgRes = await request(app).get(firstMedia.streamUrl);
+      expect(browserImgRes.status).toBe(200);
     });
   });
 

@@ -334,16 +334,41 @@ export class MemoryService {
     const mediaList = await mediaRepository.findByMemory(memoryId);
     const storageService = getMediaStorageService();
 
-    const signedMedia = mediaList.map((media) => ({
-      ...media,
-      streamUrl: storageService.generateSignedUrl(media._id.toString(), { isThumbnail: false }),
-      thumbnailUrl: media.thumbnailStorageKey
-        ? storageService.generateSignedUrl(media._id.toString(), { isThumbnail: true })
-        : undefined,
-    }));
+    const signedMedia = mediaList.map((media) => {
+      const medId = media._id.toString();
+      const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+      const signedThumbUrl = media.thumbnailStorageKey
+        ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+        : signedStreamUrl;
+      return {
+        ...media,
+        id: medId,
+        streamUrl: signedStreamUrl,
+        thumbnailUrl: signedThumbUrl,
+        url: signedStreamUrl,
+      };
+    });
+
+    const rawCoverId = memory.coverMediaId
+      ? ((memory.coverMediaId as any)._id || memory.coverMediaId).toString()
+      : null;
+    const coverMedia =
+      signedMedia.find((m) => m.id === rawCoverId) ||
+      signedMedia[0] ||
+      (rawCoverId
+        ? {
+            id: rawCoverId,
+            _id: rawCoverId,
+            streamUrl: storageService.generateSignedUrl(rawCoverId, { isThumbnail: false }),
+            thumbnailUrl: storageService.generateSignedUrl(rawCoverId, { isThumbnail: true }),
+            url: storageService.generateSignedUrl(rawCoverId, { isThumbnail: false }),
+          }
+        : null);
 
     return {
       ...memory.toObject(),
+      coverMedia,
+      coverMediaUrl: coverMedia?.thumbnailUrl || coverMedia?.streamUrl || null,
       media: signedMedia,
     };
   }
@@ -566,12 +591,24 @@ export class MemoryService {
     const storageService = getMediaStorageService();
 
     return memories.map((m: any) => {
-      if (m.coverMediaId) {
+      if (m.coverMediaId && (m.coverMediaId._id || m.coverMediaId.id)) {
+        const medId = (m.coverMediaId._id || m.coverMediaId.id).toString();
+        const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+        const signedThumbUrl = m.coverMediaId.thumbnailStorageKey
+          ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+          : signedStreamUrl;
+        const signedCover = {
+          ...m.coverMediaId,
+          id: medId,
+          streamUrl: signedStreamUrl,
+          thumbnailUrl: signedThumbUrl,
+          url: signedStreamUrl,
+        };
         return {
           ...m,
-          coverMediaUrl: storageService.generateSignedUrl(m.coverMediaId._id.toString(), {
-            isThumbnail: true,
-          }),
+          coverMediaId: signedCover,
+          coverMedia: signedCover,
+          coverMediaUrl: signedThumbUrl,
         };
       }
       return m;

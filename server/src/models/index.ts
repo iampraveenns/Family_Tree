@@ -14,3 +14,6 @@ export * from './FamilyEvent.ts';
 export * from './ChangeProposal.ts';
 export * from './FamilyNotification.ts';
 export * from './FamilyBackup.ts';
+export * from './SuperAdminCredential.ts';
+export * from './CustomerTenant.ts';
+export * from './SequenceCounter.ts';

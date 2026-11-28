@@ -4,6 +4,8 @@
 
 const TOKEN_KEY = 'familyroots_token';
 const REFRESH_TOKEN_KEY = 'familyroots_refresh_token';
+const MASTER_TOKEN_KEY = 'familyroots_master_token';
+const MASTER_REFRESH_TOKEN_KEY = 'familyroots_master_refresh_token';
 
 export function isTokenExpired(token: string): boolean {
   if (!token) return true;
@@ -30,7 +32,8 @@ export function getAuthToken(): string | null {
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) return null;
   if (isTokenExpired(token)) {
-    clearAuthTokens();
+    // Only clear the expired access token; keep refresh token intact for silent refresh
+    localStorage.removeItem(TOKEN_KEY);
     return null;
   }
   return token;
@@ -43,9 +46,62 @@ export function setAuthTokens(accessToken: string, refreshToken?: string): void 
   }
 }
 
+export function saveMasterAdminSession(): void {
+  // Preserve existing Master Admin backup if already impersonating
+  if (localStorage.getItem(MASTER_TOKEN_KEY) || localStorage.getItem(MASTER_REFRESH_TOKEN_KEY)) {
+    return;
+  }
+  const currentToken = localStorage.getItem(TOKEN_KEY);
+  const currentRefresh = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (currentToken) {
+    localStorage.setItem(MASTER_TOKEN_KEY, currentToken);
+  }
+  if (currentRefresh) {
+    localStorage.setItem(MASTER_REFRESH_TOKEN_KEY, currentRefresh);
+  }
+}
+
+export function hasMasterAdminBackupSession(): boolean {
+  return Boolean(
+    localStorage.getItem(MASTER_TOKEN_KEY) || localStorage.getItem(MASTER_REFRESH_TOKEN_KEY)
+  );
+}
+
+export function restoreMasterAdminSession(): boolean {
+  const masterToken = localStorage.getItem(MASTER_TOKEN_KEY);
+  const masterRefresh = localStorage.getItem(MASTER_REFRESH_TOKEN_KEY);
+
+  localStorage.removeItem(MASTER_TOKEN_KEY);
+  localStorage.removeItem(MASTER_REFRESH_TOKEN_KEY);
+
+  if (!masterToken && !masterRefresh) {
+    return false;
+  }
+
+  if (masterToken) {
+    localStorage.setItem(TOKEN_KEY, masterToken);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+
+  if (masterRefresh) {
+    localStorage.setItem(REFRESH_TOKEN_KEY, masterRefresh);
+  } else {
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  }
+
+  return true;
+}
+
+export function clearMasterAdminBackupSession(): void {
+  localStorage.removeItem(MASTER_TOKEN_KEY);
+  localStorage.removeItem(MASTER_REFRESH_TOKEN_KEY);
+}
+
 export function clearAuthTokens(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  clearMasterAdminBackupSession();
 }
 
 let authSessionPromise: Promise<string | null> | null = null;
@@ -147,7 +203,7 @@ export async function authenticatedFetch(
   let response = await fetch(input, { ...init, headers });
 
   if (response.status === 401) {
-    clearAuthTokens();
+    localStorage.removeItem(TOKEN_KEY);
     const refreshedToken = await ensureAuthSession(true);
     if (refreshedToken) {
       const retryHeaders = new Headers(init.headers || {});
@@ -184,7 +240,7 @@ export async function apiRequest<T = any>(
   });
 
   if (response.status === 401 && !options._isRetry) {
-    clearAuthTokens();
+    localStorage.removeItem(TOKEN_KEY);
     const refreshedToken = await ensureAuthSession(true);
     if (refreshedToken) {
       return apiRequest<T>(endpoint, {

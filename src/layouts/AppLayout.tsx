@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import { GitFork, LogOut, ShieldAlert, ShieldCheck, Eye, LayoutDashboard, KeyRound } from 'lucide-react';
-import { clearAuthTokens } from '../utils/api.ts';
+import { clearAuthTokens, restoreMasterAdminSession } from '../utils/api.ts';
 import { NotificationBell } from '../components/navigation/NotificationBell.tsx';
 import { AdminAccessModal } from '../components/genealogy/AdminAccessModal.tsx';
 
@@ -38,10 +38,18 @@ export const AppLayout: React.FC = () => {
   };
 
   const handleExitImpersonation = () => {
+    const restored = restoreMasterAdminSession();
     localStorage.removeItem('familyroots_master_impersonation');
-    localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
     setImpersonation(null);
-    navigate('/master-admin/dashboard');
+    if (restored) {
+      localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
+      navigate('/master-admin/dashboard');
+    } else {
+      // Pre-existing impersonation session without a saved Master Admin token: re-authenticate cleanly
+      clearAuthTokens();
+      localStorage.removeItem('familyroots_user_role');
+      navigate('/access/masteradmin', { replace: true });
+    }
   };
 
   const isSuperAdmin =
@@ -58,6 +66,12 @@ export const AppLayout: React.FC = () => {
         <div className="flex items-center gap-3">
           <Link
             to={isSuperAdmin ? '/master-admin/dashboard' : '/family/tree'}
+            onClick={(e) => {
+              if (impersonation) {
+                e.preventDefault();
+                handleExitImpersonation();
+              }
+            }}
             className="flex items-center gap-2.5 hover:opacity-95"
             title="FamilyTree Navigation"
           >

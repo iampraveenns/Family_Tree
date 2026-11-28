@@ -12,7 +12,7 @@ import {
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
 import { Button } from '../../components/ui/Button.tsx';
-import { setAuthTokens } from '../../utils/api.ts';
+import { setAuthTokens, clearMasterAdminBackupSession } from '../../utils/api.ts';
 
 export const MasterAdminAuthPage: React.FC = () => {
   const navigate = useNavigate();
@@ -55,6 +55,7 @@ export const MasterAdminAuthPage: React.FC = () => {
       const json = await res.json().catch(() => null);
 
       if (res.ok && json?.success && json?.data?.accessToken) {
+        clearMasterAdminBackupSession();
         setAuthTokens(json.data.accessToken, json.data.refreshToken);
         const userRole = json.data.user?.role || json.data.role || 'SUPER_ADMIN';
         localStorage.setItem('familyroots_user_role', userRole);

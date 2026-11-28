@@ -10,7 +10,7 @@ import {
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
 import { Button } from '../../components/ui/Button.tsx';
-import { setAuthTokens } from '../../utils/api.ts';
+import { setAuthTokens, clearMasterAdminBackupSession } from '../../utils/api.ts';
 import { useFamilyStore } from '../../stores/useFamilyStore.ts';
 import { useCollaborationStore } from '../../stores/useCollaborationStore.ts';
 
@@ -71,6 +71,7 @@ export const RegisterPage: React.FC = () => {
         });
         const masterJson = await masterRes.json().catch(() => null);
         if (masterRes.ok && masterJson?.success && masterJson?.data?.accessToken) {
+          clearMasterAdminBackupSession();
           setAuthTokens(masterJson.data.accessToken, masterJson.data.refreshToken);
           localStorage.setItem('familyroots_user_role', 'SUPER_ADMIN');
           localStorage.removeItem('familyroots_master_impersonation');
@@ -126,6 +127,8 @@ export const RegisterPage: React.FC = () => {
       const json = await res.json().catch(() => null);
 
       if (res.ok && json?.success && json?.data?.accessToken) {
+        clearMasterAdminBackupSession();
+        localStorage.removeItem('familyroots_master_impersonation');
         setAuthTokens(json.data.accessToken, json.data.refreshToken);
         const userRole = json.data.user?.role;
         if (userRole) {
