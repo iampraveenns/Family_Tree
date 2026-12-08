@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { z } from 'zod';
 import dotenv from 'dotenv';
 import { logger } from '../utils/logger.ts';
@@ -47,7 +49,25 @@ export function validateJwtSecret(secret: string | undefined, nodeEnv: string): 
     return trimmed;
   }
 
-  // Non-production fallback: generate a strong ephemeral per-process secret instead of a static string
+  // Non-production fallback: persist a generated high-entropy secret locally so dev restarts do not invalidate browser sessions
+  if (nodeEnv !== 'test') {
+    const devSecretPath = path.resolve(process.cwd(), '.jwt-dev-secret');
+    try {
+      if (fs.existsSync(devSecretPath)) {
+        const stored = fs.readFileSync(devSecretPath, 'utf8').trim();
+        if (stored.length >= MIN_PRODUCTION_JWT_SECRET_LENGTH && !WEAK_JWT_SECRETS.has(stored.toLowerCase())) {
+          return stored;
+        }
+      }
+      const generatedSecret = crypto.randomBytes(32).toString('hex');
+      fs.writeFileSync(devSecretPath, `${generatedSecret}\n`, { mode: 0o600 });
+      logger.info('Generated persistent non-production JWT secret in .jwt-dev-secret');
+      return generatedSecret;
+    } catch {
+      // Fall through to in-memory ephemeral secret if filesystem is read-only
+    }
+  }
+
   const ephemeralSecret = crypto.randomBytes(32).toString('hex');
   if (nodeEnv !== 'test') {
     logger.warn(

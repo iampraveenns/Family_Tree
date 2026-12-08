@@ -279,13 +279,20 @@ export class MemberService {
       console.warn('Could not dispatch member notification:', notifErr);
     }
 
+    const createAuditMeta: Record<string, unknown> = {
+      displayName: member.displayName,
+    };
+    if (typeof data.profilePhoto === 'string' && data.profilePhoto.trim().length > 0) {
+      createAuditMeta.profilePhotoUpdated = true;
+    }
+
     await auditService.log(
       familyId,
       context?.userId || 'system',
       AuditAction.MEMBER_CREATED,
       'FamilyMember',
       member._id.toString(),
-      { displayName: member.displayName }
+      createAuditMeta
     );
 
     // Real-time automatic branch synchronization
@@ -508,13 +515,25 @@ export class MemberService {
       throw new NotFoundError('Member not found for update', ErrorCode.MEMBER_NOT_FOUND);
     }
 
+    const { profilePhoto: submittedProfilePhoto, ...restAuditData } = data as Record<string, unknown>;
+    const updateAuditMeta: Record<string, unknown> = { ...restAuditData };
+    if (submittedProfilePhoto !== undefined) {
+      const normalizedNewPhoto =
+        typeof submittedProfilePhoto === 'string' ? submittedProfilePhoto.trim() : '';
+      const normalizedPreviousPhoto =
+        typeof existing.profilePhoto === 'string' ? existing.profilePhoto.trim() : '';
+      if (normalizedNewPhoto !== normalizedPreviousPhoto) {
+        updateAuditMeta.profilePhotoUpdated = true;
+      }
+    }
+
     await auditService.log(
       effectiveFamilyId,
       context?.userId || 'system',
       AuditAction.MEMBER_UPDATED,
       'FamilyMember',
       memberId,
-      data as Record<string, unknown>
+      updateAuditMeta
     );
 
     return updated;

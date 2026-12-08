@@ -178,6 +178,19 @@ export async function ensureAuthSession(forceRefresh = false): Promise<string | 
   return authSessionPromise;
 }
 
+export const AUTH_EXPIRED_EVENT = 'familyroots:auth-expired';
+
+export function hasAnyAuthSession(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return Boolean(getAuthToken() || localStorage.getItem(REFRESH_TOKEN_KEY));
+}
+
+function notifyAuthExpired(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+  }
+}
+
 export async function getAuthTokenOrEnsure(forceRefresh = false): Promise<string | null> {
   let token = forceRefresh ? null : getAuthToken();
   if (!token) {
@@ -196,6 +209,20 @@ export async function authenticatedFetch(
 ): Promise<Response> {
   let token = await getAuthTokenOrEnsure();
   const headers = new Headers(init.headers || {});
+  if (!token && !headers.has('Authorization')) {
+    notifyAuthExpired();
+    return new Response(
+      JSON.stringify({
+        success: false,
+        code: 'UNAUTHORIZED',
+        message: 'Authentication required to access this resource',
+      }),
+      {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
+  }
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -209,6 +236,8 @@ export async function authenticatedFetch(
       const retryHeaders = new Headers(init.headers || {});
       retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
       response = await fetch(input, { ...init, headers: retryHeaders });
+    } else {
+      notifyAuthExpired();
     }
   }
 
@@ -225,6 +254,16 @@ export async function apiRequest<T = any>(
     Accept: 'application/json',
     ...(options.headers as Record<string, string>),
   };
+
+  if (!token && !headers['Authorization']) {
+    notifyAuthExpired();
+    const error: any = new Error('Authentication required to access this resource');
+    error.response = {
+      status: 401,
+      data: { success: false, code: 'UNAUTHORIZED', message: error.message },
+    };
+    throw error;
+  }
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -248,6 +287,7 @@ export async function apiRequest<T = any>(
         _isRetry: true,
       });
     }
+    notifyAuthExpired();
   }
 
   const json = await response.json();

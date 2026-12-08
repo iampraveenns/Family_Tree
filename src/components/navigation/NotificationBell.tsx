@@ -3,6 +3,7 @@ import { Bell, Check, UserPlus, Sparkles, Heart, Clock, X } from 'lucide-react';
 import { useCollaborationStore } from '../../stores/useCollaborationStore.ts';
 import { useFamilyStore } from '../../stores/useFamilyStore.ts';
 import { NotificationItem } from '../../types/index.ts';
+import { AUTH_EXPIRED_EVENT, hasAnyAuthSession } from '../../utils/api.ts';
 
 function formatRelativeTime(dateString: string): string {
   try {
@@ -40,14 +41,21 @@ export const NotificationBell: React.FC = () => {
 
   const familyId = currentFamily?.id || activeFamilyId;
 
-  // Poll for notifications
+  // Poll for notifications only while an authenticated session is active
   useEffect(() => {
-    if (!familyId) return;
+    if (!familyId || !hasAnyAuthSession()) return;
     fetchNotifications(familyId);
     const interval = setInterval(() => {
-      fetchNotifications(familyId);
+      if (hasAnyAuthSession()) {
+        fetchNotifications(familyId);
+      }
     }, 12000);
-    return () => clearInterval(interval);
+    const handleAuthExpired = () => clearInterval(interval);
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+    };
   }, [familyId, fetchNotifications]);
 
   // Click outside to close

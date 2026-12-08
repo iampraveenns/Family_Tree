@@ -74,6 +74,7 @@ interface CollaborationState {
   
   setLastCopiedInviteToken: (token: string | null) => void;
   clearError: () => void;
+  resetCollaborationState: () => void;
 }
 
 export const useCollaborationStore = create<CollaborationState>((set, get) => ({
@@ -93,9 +94,24 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
 
   setLastCopiedInviteToken: (token) => set({ lastCopiedInviteToken: token }),
   clearError: () => set({ error: null }),
+  resetCollaborationState: () =>
+    set({
+      memberships: [],
+      invitations: [],
+      auditLogs: [],
+      auditTotal: 0,
+      userPermissions: null,
+      proposals: [],
+      notifications: [],
+      unreadNotificationCount: 0,
+      activityFeed: [],
+      error: null,
+    }),
 
   fetchAdminData: async (familyId: string) => {
     if (!familyId) return;
+    const token = await getAuthTokenOrEnsure();
+    if (!token) return;
     set({ isLoading: true, error: null });
     try {
       await Promise.allSettled([
@@ -115,6 +131,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchPermissions: async (familyId: string) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const res = await authenticatedFetch(`/api/families/${familyId}/memberships/my-permissions`);
       if (res.ok) {
         const json = await res.json();
@@ -130,6 +148,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchMemberships: async (familyId: string) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const res = await authenticatedFetch(`/api/families/${familyId}/memberships`);
       if (res.ok) {
         const json = await res.json();
@@ -145,6 +165,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchInvitations: async (familyId: string) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const res = await authenticatedFetch(`/api/families/${familyId}/memberships/invitations`);
       if (res.ok) {
         const json = await res.json();
@@ -160,6 +182,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchAuditLogs: async (familyId: string, filters) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const query = new URLSearchParams();
       if (filters?.action) query.set('action', filters.action);
       if (filters?.entityType) query.set('entityType', filters.entityType);
@@ -493,6 +517,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchProposals: async (familyId, status) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const url = new URL(`/api/families/${familyId}/changes`, window.location.origin);
       if (status) url.searchParams.append('status', status);
       const res = await authenticatedFetch(url.toString());
@@ -594,6 +620,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchNotifications: async (familyId, unreadOnly) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const url = new URL(`/api/families/${familyId}/notifications`, window.location.origin);
       if (unreadOnly) url.searchParams.append('unreadOnly', 'true');
       const res = await authenticatedFetch(url.toString());
@@ -614,6 +642,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   markNotificationRead: async (familyId, notificationId) => {
     if (!familyId || !notificationId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const res = await authenticatedFetch(`/api/families/${familyId}/notifications/${notificationId}/read`, {
         method: 'PATCH',
       });
@@ -634,6 +664,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   markAllNotificationsRead: async (familyId) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const res = await authenticatedFetch(`/api/families/${familyId}/notifications/read-all`, {
         method: 'POST',
       });
@@ -651,6 +683,8 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
   fetchActivityFeed: async (familyId, limit = 25) => {
     if (!familyId) return;
     try {
+      const token = await getAuthTokenOrEnsure();
+      if (!token) return;
       const res = await authenticatedFetch(`/api/families/${familyId}/activity?limit=${limit}`);
       const json = await res.json();
       if (res.ok && json.success) {

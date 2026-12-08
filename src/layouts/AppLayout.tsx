@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import { GitFork, LogOut, ShieldAlert, ShieldCheck, Eye, LayoutDashboard, KeyRound } from 'lucide-react';
-import { clearAuthTokens, restoreMasterAdminSession } from '../utils/api.ts';
+import {
+  AUTH_EXPIRED_EVENT,
+  clearAuthTokens,
+  restoreMasterAdminSession,
+} from '../utils/api.ts';
+import { useFamilyStore } from '../stores/useFamilyStore.ts';
+import { useCollaborationStore } from '../stores/useCollaborationStore.ts';
 import { NotificationBell } from '../components/navigation/NotificationBell.tsx';
 import { AdminAccessModal } from '../components/genealogy/AdminAccessModal.tsx';
 
@@ -34,8 +40,30 @@ export const AppLayout: React.FC = () => {
     clearAuthTokens();
     localStorage.removeItem('familyroots_user_role');
     localStorage.removeItem('familyroots_master_impersonation');
+    useFamilyStore.getState().resetFamilyState();
+    useCollaborationStore.getState().resetCollaborationState();
     navigate('/');
   };
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      clearAuthTokens();
+      localStorage.removeItem('familyroots_user_role');
+      localStorage.removeItem('familyroots_master_impersonation');
+      useFamilyStore.getState().resetFamilyState();
+      useCollaborationStore.getState().resetCollaborationState();
+      const targetLogin =
+        location.pathname.startsWith('/master-admin') || location.pathname.startsWith('/super-admin')
+          ? '/access/masteradmin'
+          : '/';
+      navigate(targetLogin, { replace: true });
+    };
+
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+    return () => {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+    };
+  }, [location.pathname, navigate]);
 
   const handleExitImpersonation = () => {
     const restored = restoreMasterAdminSession();

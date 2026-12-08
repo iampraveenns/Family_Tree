@@ -4,6 +4,40 @@ import { userRepository } from '../repositories/userRepository.ts';
 import { AuditAction } from '../constants/index.ts';
 
 export class AuditService {
+  private isBase64MediaString(value: string): boolean {
+    const trimmed = value.trim();
+    if (!trimmed) return false;
+    if (/^data:(?:image|video|audio|application)\/[^;]+;base64,/i.test(trimmed)) {
+      return true;
+    }
+    if (
+      trimmed.length > 2048 &&
+      /^[A-Za-z0-9+/=\r\n]+$/.test(trimmed.slice(0, 512)) &&
+      /^[A-Za-z0-9+/=\r\n]+$/.test(trimmed.slice(-128))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private sanitizeValue(value: unknown): unknown {
+    if (value === null || value === undefined) return value;
+    if (value instanceof Date || value instanceof Types.ObjectId) return value;
+    if (Buffer.isBuffer(value) || ArrayBuffer.isView(value)) {
+      return '[BINARY_DATA_OMITTED]';
+    }
+    if (typeof value === 'string') {
+      return this.isBase64MediaString(value) ? '[BASE64_MEDIA_OMITTED]' : value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => this.sanitizeValue(item));
+    }
+    if (typeof value === 'object') {
+      return this.sanitizeMetadata(value as Record<string, unknown>);
+    }
+    return value;
+  }
+
   private sanitizeMetadata(meta?: Record<string, unknown>): Record<string, unknown> | undefined {
     if (!meta || typeof meta !== 'object') return meta;
     const SENSITIVE_KEYS = new Set([
@@ -20,12 +54,15 @@ export class AuditService {
 
     const sanitized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(meta)) {
-      if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+      const lowerKey = key.toLowerCase();
+      if (SENSITIVE_KEYS.has(lowerKey)) {
         sanitized[key] = '[REDACTED]';
-      } else if (value && typeof value === 'object' && !Array.isArray(value)) {
-        sanitized[key] = this.sanitizeMetadata(value as Record<string, unknown>);
+      } else if (lowerKey === 'profilephoto') {
+        if (typeof value === 'string' && value.trim().length > 0 && sanitized.profilePhotoUpdated === undefined) {
+          sanitized.profilePhotoUpdated = true;
+        }
       } else {
-        sanitized[key] = value;
+        sanitized[key] = this.sanitizeValue(value);
       }
     }
     return sanitized;

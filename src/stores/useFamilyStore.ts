@@ -54,6 +54,7 @@ interface FamilyState {
   }) => Promise<Family>;
   fetchFamilyTree: (familyId?: string) => Promise<void>;
   updateMemberProfile: (memberId: string, data: Partial<any>) => Promise<FamilyMember | null>;
+  resetFamilyState: () => void;
 }
 
 const emptyFamily: Family = {
@@ -89,6 +90,21 @@ export const useFamilyStore = create<FamilyState>((set, get) => ({
   setSearchQuery: (query: string) => set({ searchQuery: query }),
   setHighlightedPathMemberIds: (ids: string[]) => set({ highlightedPathMemberIds: ids }),
   getMemberById: (id: string) => get().members.find((m) => m.id === id),
+  resetFamilyState: () =>
+    set({
+      currentFamily: emptyFamily,
+      availableFamilies: [],
+      activeFamilyId: null,
+      members: [],
+      branches: [],
+      relationships: [],
+      memories: [],
+      events: [],
+      selectedMemberId: null,
+      selectedBranchId: null,
+      highlightedPathMemberIds: [],
+      isLoading: false,
+    }),
 
   fetchAvailableFamilies: async (): Promise<Family[]> => {
     try {
