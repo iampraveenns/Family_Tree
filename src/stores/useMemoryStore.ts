@@ -383,7 +383,13 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
           createdMemory.coverMediaId = uploadResult.id;
           createdMemory.media = [uploadResult];
         } else {
-          console.warn('Media upload did not return asset for memory', createdMemory.id);
+          // Roll back the newly created empty memory so failed uploads do not leave orphaned entries
+          const uploadError = get().error || 'Failed to upload memory media file.';
+          await apiRequest(`/api/families/${familyId}/memories/${createdMemory.id}`, {
+            method: 'DELETE',
+          }).catch(() => {});
+          set({ isUploading: false, isLoading: false, error: uploadError });
+          return null;
         }
         set({ isUploading: false });
       }
@@ -491,20 +497,32 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
     try {
       const res = await apiRequest(`/api/media/${mediaId}`, { method: 'DELETE' });
       if (res.success) {
+        const applyRemoval = (mem: Memory): Memory => {
+          if (mem.id !== memoryId) return mem;
+          const updatedMedia = (mem.media || []).filter((m) => (m.id || (m as any)._id) !== mediaId);
+          const removedCover =
+            mem.coverMediaId === mediaId ||
+            mem.coverMedia?.id === mediaId ||
+            (mem.coverMedia as any)?._id === mediaId;
+          const nextCover = removedCover ? updatedMedia[0] : mem.coverMedia;
+          return {
+            ...mem,
+            media: updatedMedia,
+            coverMedia: nextCover,
+            coverMediaId: removedCover ? nextCover?.id : mem.coverMediaId,
+            coverMediaUrl: removedCover ? (nextCover?.thumbnailUrl || nextCover?.streamUrl || nextCover?.url) : mem.coverMediaUrl,
+          };
+        };
+
         const cur = get().selectedMemory;
-        if (cur && cur.id === memoryId) {
-          const updatedMedia = (cur.media || []).filter((m) => m.id !== mediaId);
-          set({
-            selectedMemory: {
-              ...cur,
-              media: updatedMedia,
-              coverMedia: cur.coverMediaId === mediaId ? updatedMedia[0] : cur.coverMedia,
-              coverMediaId: cur.coverMediaId === mediaId ? updatedMedia[0]?.id : cur.coverMediaId,
-            },
-          });
-        }
+        set({
+          memories: get().memories.map(applyRemoval),
+          selectedMemory: cur && cur.id === memoryId ? applyRemoval(cur) : cur,
+          error: null,
+        });
         return true;
       }
+      set({ error: res.error?.message || res.message || 'Failed to delete media file' });
     } catch (err: any) {
       set({ error: err.message || 'Failed to delete media file' });
     }

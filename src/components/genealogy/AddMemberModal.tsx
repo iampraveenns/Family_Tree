@@ -5,6 +5,7 @@ import { Modal } from '../ui/Modal.tsx';
 import { Input } from '../ui/Input.tsx';
 import { MemberAvatar } from '../ui/MemberAvatar.tsx';
 import { FamilyMember, FamilyBranch } from '../../types/index.ts';
+import { authenticatedFetch } from '../../utils/api.ts';
 
 export interface MemberFormData {
   firstName: string;
@@ -23,6 +24,9 @@ export interface MemberFormData {
   houseName?: string;
   location?: string;
   photoUrl: string;
+  profilePhotoMediaId?: string;
+  profilePhotoFileId?: string;
+  profilePhotoStorageProvider?: 'appwrite' | 'base64' | 'external' | 'local';
   maidenName: string;
   branchId: string;
   biography: string;
@@ -47,6 +51,7 @@ export interface AddMemberModalProps {
   onEditSubmit?: (memberId: string, data: Partial<MemberFormData>) => Promise<void>;
   isFullscreen?: boolean;
   onRestoreFullscreen?: () => void;
+  familyId?: string;
 }
 
 export function calculateAgeYears(dobStr?: string | null, atDateStr?: string | null): number {
@@ -81,6 +86,7 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
   onEditSubmit,
   isFullscreen = false,
   onRestoreFullscreen,
+  familyId,
 }) => {
   // Helper for initial date formatting
   const getInitialDom = () => {
@@ -131,6 +137,19 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
   const [photoUrl, setPhotoUrl] = useState(
     () => editMember?.profilePhoto || (editMember as any)?.profileImageUrl || ''
   );
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState(
+    () => editMember?.profilePhoto || (editMember as any)?.profileImageUrl || ''
+  );
+  const [profilePhotoMediaId, setProfilePhotoMediaId] = useState<string | undefined>(
+    () => editMember?.profilePhotoMediaId
+  );
+  const [profilePhotoFileId, setProfilePhotoFileId] = useState<string | undefined>(
+    () => editMember?.profilePhotoFileId
+  );
+  const [profilePhotoStorageProvider, setProfilePhotoStorageProvider] = useState<
+    'appwrite' | 'base64' | 'external' | 'local' | undefined
+  >(() => editMember?.profilePhotoStorageProvider);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [maidenName, setMaidenName] = useState('');
   const [branchId, setBranchId] = useState(() => editMember?.branchId || '');
   const [biography, setBiography] = useState(() => editMember?.biography || '');
@@ -142,50 +161,56 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
   const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handlePhotoFile = (file: File) => {
+  const handlePhotoFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setFormError('Please select a valid image file (JPG, PNG, WebP).');
+      setFormError('Please select a valid image file (JPG, PNG, WebP, GIF).');
       return;
     }
+
+    const targetFamilyId = familyId || editMember?.familyId || referenceMember?.familyId;
+    if (!targetFamilyId) {
+      setFormError('Active family space is required before uploading a profile photo.');
+      return;
+    }
+
     setFormError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        const dataUrl = reader.result;
-        // If image is larger than 2MB dataURL, downscale smoothly on client canvas
-        if (dataUrl.length > 2 * 1024 * 1024) {
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement('canvas');
-            const maxDim = 1600;
-            let w = img.width;
-            let h = img.height;
-            if (w > maxDim || h > maxDim) {
-              if (w > h) {
-                h = Math.round((h * maxDim) / w);
-                w = maxDim;
-              } else {
-                w = Math.round((w * maxDim) / h);
-                h = maxDim;
-              }
-            }
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(img, 0, 0, w, h);
-              setPhotoUrl(canvas.toDataURL('image/jpeg', 0.85));
-            } else {
-              setPhotoUrl(dataUrl);
-            }
-          };
-          img.src = dataUrl;
-        } else {
-          setPhotoUrl(dataUrl);
-        }
+    setIsUploadingPhoto(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('purpose', 'PROFILE_PHOTO');
+      if (editMember?.id) {
+        formData.append('memberId', editMember.id);
       }
-    };
-    reader.readAsDataURL(file);
+
+      const res = await authenticatedFetch(`/api/families/${targetFamilyId}/media/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || json?.error?.message || 'Failed to upload profile photo to storage.');
+      }
+
+      const uploaded = json.data || {};
+      const stableUrl = uploaded.profilePhotoUrl || `/api/media/${uploaded.mediaId || uploaded.id}/view`;
+      const previewUrl = uploaded.viewUrl || uploaded.streamUrl || stableUrl;
+
+      setPhotoUrl(stableUrl);
+      setPhotoPreviewUrl(previewUrl);
+      setProfilePhotoMediaId(uploaded.mediaId || uploaded.id);
+      setProfilePhotoFileId(uploaded.appwriteFileId);
+      setProfilePhotoStorageProvider(uploaded.storageProvider || 'appwrite');
+    } catch (err: any) {
+      setFormError(err?.message || 'Could not upload profile photo. Please try again.');
+    } finally {
+      setIsUploadingPhoto(false);
+      if (typeof window !== 'undefined') {
+        setTimeout(() => {
+          (window as any).__familyRootsPhotoUploadActive = false;
+        }, 300);
+      }
+    }
   };
 
   const handleTriggerPhotoUpload = (e?: React.MouseEvent) => {
@@ -279,7 +304,12 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
         setBirthPlace(editMember.birthPlace || '');
         setHouseName(editMember.houseName || (editMember as any)?.housename || '');
         setLocation(editMember.location || editMember.birthPlace || '');
-        setPhotoUrl(editMember.profilePhoto || (editMember as any).profileImageUrl || '');
+        const initialPhoto = editMember.profilePhoto || (editMember as any).profileImageUrl || '';
+        setPhotoUrl(initialPhoto);
+        setPhotoPreviewUrl(initialPhoto);
+        setProfilePhotoMediaId(editMember.profilePhotoMediaId);
+        setProfilePhotoFileId(editMember.profilePhotoFileId);
+        setProfilePhotoStorageProvider(editMember.profilePhotoStorageProvider);
         setBranchId(editMember.branchId || '');
         setBiography(editMember.biography || '');
         setNodeColor(editMember.nodeColor || 'yellow');
@@ -316,6 +346,10 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
         setHouseName('');
         setLocation('');
         setPhotoUrl('');
+        setPhotoPreviewUrl('');
+        setProfilePhotoMediaId(undefined);
+        setProfilePhotoFileId(undefined);
+        setProfilePhotoStorageProvider(undefined);
         setMaidenName('');
         setBranchId('');
         setBiography('');
@@ -491,6 +525,9 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
         houseName: houseName.trim(),
         location: location.trim(),
         photoUrl: photoUrl.trim(),
+        profilePhotoMediaId,
+        profilePhotoFileId,
+        profilePhotoStorageProvider,
         maidenName: maidenName.trim(),
         branchId: branchId.trim(),
         biography: biography.trim(),
@@ -513,6 +550,10 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
         setHouseName('');
         setLocation('');
         setPhotoUrl('');
+        setPhotoPreviewUrl('');
+        setProfilePhotoMediaId(undefined);
+        setProfilePhotoFileId(undefined);
+        setProfilePhotoStorageProvider(undefined);
         setMaidenName('');
         setBranchId('');
         setBiography('');
@@ -589,7 +630,7 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
             >
               <div className="relative group mb-2.5">
                 <MemberAvatar
-                  src={photoUrl}
+                  src={photoPreviewUrl || photoUrl}
                   gender={gender}
                   name={`${firstName || 'New'} ${lastName || 'Member'}`}
                   size="lg"
@@ -626,12 +667,15 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                   if (e.target.files && e.target.files[0]) {
                     handlePhotoFile(e.target.files[0]);
                   }
-                  if (onRestoreFullscreen) {
-                    onRestoreFullscreen();
-                  } else if (typeof document !== 'undefined' && !document.fullscreenElement) {
-                    const container = document.querySelector('[data-family-tree-container]') as HTMLElement | null;
-                    if (container && (isFullscreen || (window as any).__familyRootsWasFullscreen)) {
-                      container.requestFullscreen?.().catch(() => {});
+                  const wasFullscreenActive =
+                    isFullscreen ||
+                    (typeof window !== 'undefined' && Boolean((window as any).__familyRootsWasFullscreen));
+                  if (wasFullscreenActive) {
+                    if (onRestoreFullscreen) {
+                      onRestoreFullscreen();
+                    } else if (typeof document !== 'undefined' && !document.fullscreenElement) {
+                      const container = document.querySelector('[data-family-tree-container]') as HTMLElement | null;
+                      container?.requestFullscreen?.().catch(() => {});
                     }
                   }
                   if (typeof window !== 'undefined') {
@@ -644,11 +688,16 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
 
               <button
                 type="button"
+                disabled={isUploadingPhoto}
                 onClick={handleTriggerPhotoUpload}
-                className="px-3.5 py-1.5 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] active:bg-[#BFDBFE] text-[#1D4ED8] text-xs font-semibold border border-[#B8D4FF] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                className="px-3.5 py-1.5 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] active:bg-[#BFDBFE] disabled:opacity-60 text-[#1D4ED8] text-xs font-semibold border border-[#B8D4FF] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
               >
-                <Camera className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>{photoUrl ? 'Replace Profile Photo' : 'Upload Profile Photo'}</span>
+                {isUploadingPhoto ? (
+                  <Loader2 className="w-3.5 h-3.5 text-[#2563EB] animate-spin" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-[#2563EB]" />
+                )}
+                <span>{isUploadingPhoto ? 'Uploading Photo...' : (photoUrl ? 'Replace Profile Photo' : 'Upload Profile Photo')}</span>
               </button>
 
               <p className="text-[11px] text-[#64748B] mt-1.5 font-medium">
@@ -663,6 +712,10 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                   type="button"
                   onClick={() => {
                     setPhotoUrl('');
+                    setPhotoPreviewUrl('');
+                    setProfilePhotoMediaId(undefined);
+                    setProfilePhotoFileId(undefined);
+                    setProfilePhotoStorageProvider(undefined);
                     if (fileInputRef.current) {
                       fileInputRef.current.value = '';
                     }
@@ -939,7 +992,7 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
             >
               <div className="relative group mb-2">
                 <MemberAvatar
-                  src={photoUrl}
+                  src={photoPreviewUrl || photoUrl}
                   gender={gender}
                   name={`${firstName || 'New'} ${lastName || 'Member'}`}
                   size="md"
@@ -975,12 +1028,15 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                   if (e.target.files && e.target.files[0]) {
                     handlePhotoFile(e.target.files[0]);
                   }
-                  if (onRestoreFullscreen) {
-                    onRestoreFullscreen();
-                  } else if (typeof document !== 'undefined' && !document.fullscreenElement) {
-                    const container = document.querySelector('[data-family-tree-container]') as HTMLElement | null;
-                    if (container && (isFullscreen || (window as any).__familyRootsWasFullscreen)) {
-                      container.requestFullscreen?.().catch(() => {});
+                  const wasFullscreenActive =
+                    isFullscreen ||
+                    (typeof window !== 'undefined' && Boolean((window as any).__familyRootsWasFullscreen));
+                  if (wasFullscreenActive) {
+                    if (onRestoreFullscreen) {
+                      onRestoreFullscreen();
+                    } else if (typeof document !== 'undefined' && !document.fullscreenElement) {
+                      const container = document.querySelector('[data-family-tree-container]') as HTMLElement | null;
+                      container?.requestFullscreen?.().catch(() => {});
                     }
                   }
                   if (typeof window !== 'undefined') {
@@ -993,11 +1049,16 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
 
               <button
                 type="button"
+                disabled={isUploadingPhoto}
                 onClick={handleTriggerPhotoUpload}
-                className="px-3 py-1 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-xs font-semibold border border-[#B8D4FF] transition-colors cursor-pointer flex items-center gap-1.5"
+                className="px-3 py-1 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] disabled:opacity-60 text-[#1D4ED8] text-xs font-semibold border border-[#B8D4FF] transition-colors cursor-pointer flex items-center gap-1.5"
               >
-                <Camera className="w-3 h-3 text-[#2563EB]" />
-                <span>{photoUrl ? 'Replace Photo' : 'Upload Photo'}</span>
+                {isUploadingPhoto ? (
+                  <Loader2 className="w-3 h-3 text-[#2563EB] animate-spin" />
+                ) : (
+                  <Camera className="w-3 h-3 text-[#2563EB]" />
+                )}
+                <span>{isUploadingPhoto ? 'Uploading...' : (photoUrl ? 'Replace Photo' : 'Upload Photo')}</span>
               </button>
               <p className="text-[10px] text-[#64748B] mt-1">
                 Click or drag and drop • JPG, PNG, WebP (auto-compressed)
@@ -1007,6 +1068,10 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
                   type="button"
                   onClick={() => {
                     setPhotoUrl('');
+                    setPhotoPreviewUrl('');
+                    setProfilePhotoMediaId(undefined);
+                    setProfilePhotoFileId(undefined);
+                    setProfilePhotoStorageProvider(undefined);
                     if (fileInputRef.current) {
                       fileInputRef.current.value = '';
                     }

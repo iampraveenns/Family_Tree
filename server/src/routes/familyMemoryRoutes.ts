@@ -75,4 +75,8 @@ router.get('/:memoryId/media', requireAuthentication, (req, res, next) => {
   memoryController.getMemoryMedia(req, res, next);
 });
 
+router.delete('/:memoryId/media/:mediaId', requireAuthentication, (req, res, next) => {
+  memoryController.deleteMemoryMedia(req, res, next);
+});
+
 export default router;

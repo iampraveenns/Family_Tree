@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
+import { PasswordInput } from '../../components/ui/PasswordInput.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { setAuthTokens, clearMasterAdminBackupSession } from '../../utils/api.ts';
 
@@ -142,9 +143,8 @@ export const MasterAdminAuthPage: React.FC = () => {
               required
             />
 
-            <Input
+            <PasswordInput
               label="Master Admin Password *"
-              type="password"
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);

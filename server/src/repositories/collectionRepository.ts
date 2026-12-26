@@ -296,14 +296,18 @@ export class CollectionRepository {
         let signedCoverUrl: string | undefined;
         if (rawCover && (rawCover._id || rawCover.id)) {
           const medId = (rawCover._id || rawCover.id).toString();
-          const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+          const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'stream' });
+          const signedViewUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'view' });
+          const signedDownloadUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'download' });
           const signedThumbUrl = rawCover.thumbnailStorageKey
-            ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+            ? storageService.generateSignedUrl(medId, { isThumbnail: true, purpose: 'thumbnail' })
             : signedStreamUrl;
           signedCover = {
             ...rawCover,
             id: medId,
             streamUrl: signedStreamUrl,
+            viewUrl: signedViewUrl,
+            downloadUrl: signedDownloadUrl,
             thumbnailUrl: signedThumbUrl,
             url: signedStreamUrl,
           };

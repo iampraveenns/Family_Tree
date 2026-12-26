@@ -15,6 +15,9 @@ export interface IFamilyMember extends Document {
   nickname?: string;
   gender: 'MALE' | 'FEMALE' | 'OTHER' | 'UNKNOWN';
   profilePhoto?: string;
+  profilePhotoMediaId?: Types.ObjectId | null;
+  profilePhotoFileId?: string;
+  profilePhotoStorageProvider?: 'appwrite' | 'base64' | 'external' | 'local';
   dateOfBirth?: string;
   dateOfDeath?: string;
   isLiving: boolean;
@@ -96,6 +99,21 @@ const FamilyMemberSchema = new Schema<IFamilyMember>(
     profilePhoto: {
       type: String,
       default: '',
+    },
+    profilePhotoMediaId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Media',
+      default: null,
+    },
+    profilePhotoFileId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    profilePhotoStorageProvider: {
+      type: String,
+      enum: ['appwrite', 'base64', 'external', 'local'],
+      default: undefined,
     },
     dateOfBirth: {
       type: String,

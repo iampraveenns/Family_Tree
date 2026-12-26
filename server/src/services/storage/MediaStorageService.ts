@@ -1,8 +1,16 @@
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import { config } from '../../config/index.ts';
 import { logger } from '../../utils/logger.ts';
+import {
+  AppwriteStorageService,
+  createSignedMediaToken,
+  verifySignedMediaToken,
+  type AppwriteFileUploadResult,
+} from './AppwriteStorageService.ts';
+
+export { AppwriteStorageService, createSignedMediaToken, verifySignedMediaToken };
+export type { AppwriteFileUploadResult };
 
 export interface StorageStreamResult {
   stream: NodeJS.ReadableStream;
@@ -13,20 +21,35 @@ export interface StorageStreamResult {
 }
 
 export interface IMediaStorageService {
+  provider?: 'appwrite' | 'local' | 's3' | 'cloudinary';
   saveFile(key: string, buffer: Buffer, mimeType: string): Promise<void>;
+  uploadFileWithMetadata?(
+    key: string,
+    buffer: Buffer,
+    mimeType: string,
+    originalFileName?: string
+  ): Promise<AppwriteFileUploadResult>;
   getFileStream(key: string, range?: { start: number; end: number }): Promise<StorageStreamResult>;
   getFileBuffer(key: string): Promise<Buffer>;
   deleteFile(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
-  generateSignedUrl(mediaId: string, options?: { expiresInSeconds?: number; isThumbnail?: boolean }): string;
+  generateSignedUrl(
+    mediaId: string,
+    options?: {
+      expiresInSeconds?: number;
+      isThumbnail?: boolean;
+      purpose?: 'stream' | 'thumbnail' | 'view' | 'download';
+    }
+  ): string;
   verifySignedUrl(mediaId: string, token: string, expires: number, isThumbnail?: boolean): boolean;
 }
 
 /**
  * Local file system media storage service.
- * Designed for development and on-premise deployments.
+ * Retained strictly for reading legacy pre-migration local files and explicit local-only dev/tests.
  */
 export class LocalStorageService implements IMediaStorageService {
+  readonly provider = 'local' as const;
   private baseDir: string;
 
   constructor(baseDir?: string) {
@@ -121,43 +144,22 @@ export class LocalStorageService implements IMediaStorageService {
   /**
    * Generates a tamper-proof, short-lived HMAC signed access URL.
    */
-  generateSignedUrl(mediaId: string, options?: { expiresInSeconds?: number; isThumbnail?: boolean }): string {
-    const expiresIn = options?.expiresInSeconds || config.STORAGE_SIGNED_URL_EXPIRES_SECONDS || 3600;
-    const expires = Math.floor(Date.now() / 1000) + expiresIn;
-    const isThumb = !!options?.isThumbnail;
-
-    const payload = `${mediaId}:${expires}:${isThumb ? 'thumb' : 'full'}`;
-    const signature = crypto
-      .createHmac('sha256', config.JWT_SECRET)
-      .update(payload)
-      .digest('hex');
-
-    const subPath = isThumb ? 'thumbnail' : 'stream';
-    return `/api/media/${mediaId}/${subPath}?token=${signature}&expires=${expires}`;
+  generateSignedUrl(
+    mediaId: string,
+    options?: {
+      expiresInSeconds?: number;
+      isThumbnail?: boolean;
+      purpose?: 'stream' | 'thumbnail' | 'view' | 'download';
+    }
+  ): string {
+    return createSignedMediaToken(mediaId, options).url;
   }
 
   /**
    * Verifies an HMAC signed access URL token and expiry timestamp.
    */
   verifySignedUrl(mediaId: string, token: string, expires: number, isThumbnail: boolean = false): boolean {
-    if (!token || !expires) return false;
-
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    if (nowSeconds > expires) {
-      return false; // Expired
-    }
-
-    const payload = `${mediaId}:${expires}:${isThumbnail ? 'thumb' : 'full'}`;
-    const expected = crypto
-      .createHmac('sha256', config.JWT_SECRET)
-      .update(payload)
-      .digest('hex');
-
-    try {
-      return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
-    } catch {
-      return false;
-    }
+    return verifySignedMediaToken(mediaId, token, expires, isThumbnail);
   }
 }
 
@@ -166,13 +168,14 @@ export class LocalStorageService implements IMediaStorageService {
  * Pluggable provider when STORAGE_PROVIDER is set to 's3'.
  */
 export class S3StorageService implements IMediaStorageService {
+  readonly provider = 's3' as const;
+
   constructor() {
     logger.info('Initialized S3StorageService provider abstraction for cloud deployment');
   }
 
   async saveFile(key: string, _buffer: Buffer, _mimeType: string): Promise<void> {
     logger.info({ key }, 'S3StorageService: Uploading file to cloud bucket');
-    // Cloud S3 / R2 PutObjectCommand implementation ready
   }
 
   async getFileStream(key: string, _range?: { start: number; end: number }): Promise<StorageStreamResult> {
@@ -191,50 +194,84 @@ export class S3StorageService implements IMediaStorageService {
     return true;
   }
 
-  generateSignedUrl(mediaId: string, options?: { expiresInSeconds?: number; isThumbnail?: boolean }): string {
-    const expiresIn = options?.expiresInSeconds || config.STORAGE_SIGNED_URL_EXPIRES_SECONDS || 3600;
-    const expires = Math.floor(Date.now() / 1000) + expiresIn;
-    const isThumb = !!options?.isThumbnail;
-
-    const payload = `${mediaId}:${expires}:${isThumb ? 'thumb' : 'full'}`;
-    const signature = crypto
-      .createHmac('sha256', config.JWT_SECRET)
-      .update(payload)
-      .digest('hex');
-
-    const subPath = isThumb ? 'thumbnail' : 'stream';
-    return `/api/media/${mediaId}/${subPath}?token=${signature}&expires=${expires}`;
+  generateSignedUrl(
+    mediaId: string,
+    options?: {
+      expiresInSeconds?: number;
+      isThumbnail?: boolean;
+      purpose?: 'stream' | 'thumbnail' | 'view' | 'download';
+    }
+  ): string {
+    return createSignedMediaToken(mediaId, options).url;
   }
 
   verifySignedUrl(mediaId: string, token: string, expires: number, isThumbnail: boolean = false): boolean {
-    if (!token || !expires) return false;
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    if (nowSeconds > expires) return false;
-
-    const payload = `${mediaId}:${expires}:${isThumbnail ? 'thumb' : 'full'}`;
-    const expected = crypto
-      .createHmac('sha256', config.JWT_SECRET)
-      .update(payload)
-      .digest('hex');
-
-    try {
-      return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
-    } catch {
-      return false;
-    }
+    return verifySignedMediaToken(mediaId, token, expires, isThumbnail);
   }
 }
 
 // Storage Service Factory Singleton
 let activeStorageService: IMediaStorageService | null = null;
+let legacyLocalStorageService: LocalStorageService | null = null;
+
+export function setMediaStorageService(service: IMediaStorageService | null): void {
+  activeStorageService = service;
+}
+
+export function resetMediaStorageService(): void {
+  activeStorageService = null;
+}
+
+export function getLegacyLocalStorageService(): LocalStorageService {
+  if (!legacyLocalStorageService) {
+    legacyLocalStorageService = new LocalStorageService();
+  }
+  return legacyLocalStorageService;
+}
 
 export function getMediaStorageService(): IMediaStorageService {
   if (!activeStorageService) {
-    if (config.STORAGE_PROVIDER === 's3' && config.STORAGE_BUCKET) {
+    const requestedProvider = (process.env.STORAGE_PROVIDER || config.STORAGE_PROVIDER || 'appwrite').trim().toLowerCase();
+    if (requestedProvider === 's3' && (process.env.STORAGE_BUCKET || config.STORAGE_BUCKET)) {
       activeStorageService = new S3StorageService();
-    } else {
+    } else if (requestedProvider === 'local') {
       activeStorageService = new LocalStorageService();
+    } else {
+      activeStorageService = new AppwriteStorageService();
     }
   }
   return activeStorageService;
+}
+
+/**
+ * Resolves a browser-renderable profile photo URL at read time.
+ * - Legacy Base64 data: URIs and external http(s) URLs are returned untouched.
+ * - Appwrite-backed profile photos (/api/media/:id/view or profilePhotoMediaId) get a short-lived HMAC signed URL.
+ */
+export function resolveSignedProfilePhotoUrl(
+  profilePhoto?: string | null,
+  profilePhotoMediaId?: any
+): string | undefined {
+  if (typeof profilePhoto === 'string' && profilePhoto.startsWith('data:')) {
+    return profilePhoto;
+  }
+  if (typeof profilePhoto === 'string' && /^https?:\/\//i.test(profilePhoto)) {
+    return profilePhoto;
+  }
+  if (profilePhotoMediaId) {
+    const mediaId = typeof profilePhotoMediaId === 'object' && profilePhotoMediaId !== null
+      ? (profilePhotoMediaId._id || profilePhotoMediaId.id || profilePhotoMediaId).toString()
+      : String(profilePhotoMediaId);
+    if (mediaId && mediaId.length >= 12) {
+      return createSignedMediaToken(mediaId, { isThumbnail: false, purpose: 'view' }).url;
+    }
+  }
+  if (typeof profilePhoto === 'string') {
+    const match = profilePhoto.match(/^\/api\/media\/([a-f0-9]{24})\/(?:view|stream|thumbnail)(?:\?|$)/i);
+    if (match && !profilePhoto.includes('token=')) {
+      return createSignedMediaToken(match[1], { isThumbnail: false, purpose: 'view' }).url;
+    }
+    return profilePhoto;
+  }
+  return undefined;
 }

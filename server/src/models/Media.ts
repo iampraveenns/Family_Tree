@@ -1,10 +1,19 @@
 import mongoose, { Schema, Document, Types } from 'mongoose';
 import { MediaProcessingStatus, MemoryVisibility, MemoryStatus } from '../constants/index.ts';
 
+export type MediaCategory = 'MEMORY' | 'PROFILE_PHOTO' | 'BACKUP';
+export type MediaStorageProvider = 'appwrite' | 'local' | 's3' | 'external';
+
 export interface IMedia extends Document {
   _id: Types.ObjectId;
   familyId: Types.ObjectId;
-  memoryId: Types.ObjectId;
+  memoryId?: Types.ObjectId;
+  memberId?: Types.ObjectId;
+  mediaCategory: MediaCategory;
+  storageProvider: MediaStorageProvider;
+  appwriteFileId?: string;
+  appwriteThumbnailFileId?: string;
+  appwriteBucketId?: string;
   uploadedBy: Types.ObjectId;
   originalFileName: string;
   storageKey: string;
@@ -33,8 +42,36 @@ const MediaSchema = new Schema<IMedia>(
     memoryId: {
       type: Schema.Types.ObjectId,
       ref: 'Memory',
-      required: true,
+      required: false,
       index: true,
+    },
+    memberId: {
+      type: Schema.Types.ObjectId,
+      ref: 'FamilyMember',
+      required: false,
+      index: true,
+    },
+    mediaCategory: {
+      type: String,
+      enum: ['MEMORY', 'PROFILE_PHOTO', 'BACKUP'],
+      default: 'MEMORY',
+      index: true,
+    },
+    storageProvider: {
+      type: String,
+      enum: ['appwrite', 'local', 's3', 'external'],
+      default: 'appwrite',
+      index: true,
+    },
+    appwriteFileId: {
+      type: String,
+      index: true,
+    },
+    appwriteThumbnailFileId: {
+      type: String,
+    },
+    appwriteBucketId: {
+      type: String,
     },
     uploadedBy: {
       type: Schema.Types.ObjectId,
@@ -105,6 +142,7 @@ const MediaSchema = new Schema<IMedia>(
 
 // Indexes
 MediaSchema.index({ familyId: 1, memoryId: 1, status: 1 });
+MediaSchema.index({ familyId: 1, memberId: 1, mediaCategory: 1, status: 1 });
 MediaSchema.index({ familyId: 1, sha256Checksum: 1 });
 MediaSchema.index({ memoryId: 1, status: 1 });
 

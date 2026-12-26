@@ -4,6 +4,7 @@ import { branchRepository } from '../repositories/branchRepository.ts';
 import { branchService, formatStandardBranchName } from './branchService.ts';
 import { familyService } from './familyService.ts';
 import { ServiceContext } from './familyService.ts';
+import { resolveSignedProfilePhotoUrl } from './storage/MediaStorageService.ts';
 
 export interface NormalizedTreeData {
   family: {
@@ -32,6 +33,9 @@ export interface NormalizedTreeData {
     education?: string;
     biography?: string;
     profilePhoto?: string;
+    profilePhotoMediaId?: string;
+    profilePhotoFileId?: string;
+    profilePhotoStorageProvider?: string;
     generation: number;
     branchIds: string[];
     branchId?: string;
@@ -136,7 +140,10 @@ export class TreeService {
           occupation: m.occupation,
           education: m.education,
           biography: m.biography,
-          profilePhoto: m.profilePhoto,
+          profilePhoto: resolveSignedProfilePhotoUrl(m.profilePhoto, (m as any).profilePhotoMediaId),
+          profilePhotoMediaId: (m as any).profilePhotoMediaId ? (m as any).profilePhotoMediaId.toString() : undefined,
+          profilePhotoFileId: (m as any).profilePhotoFileId || undefined,
+          profilePhotoStorageProvider: (m as any).profilePhotoStorageProvider || undefined,
           generation: m.generation || 1,
           branchIds: (m.branchIds || []).map((b) => b.toString()),
           branchId: primaryBranchId,

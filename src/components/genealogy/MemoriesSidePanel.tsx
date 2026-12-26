@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Layers,
   Compass,
+  Trash2,
 } from 'lucide-react';
 import { Memory, FamilyMember, MediaAsset } from '../../types/index.ts';
 import { MemberAvatar } from '../ui/MemberAvatar.tsx';
@@ -36,6 +37,8 @@ export interface MemoriesSidePanelProps {
   onSelectMember?: (memberId: string) => void;
   onOpenUploadModal: () => void;
   onRefreshMemories?: () => void;
+  onDeleteMedia?: (mediaId: string, memoryId: string) => Promise<boolean> | boolean;
+  onDeleteMemory?: (memoryId: string) => Promise<boolean> | boolean;
   isLoading?: boolean;
 }
 
@@ -299,12 +302,25 @@ export const MemoriesSidePanel: React.FC<MemoriesSidePanelProps> = ({
   onSelectMember,
   onOpenUploadModal,
   onRefreshMemories,
+  onDeleteMedia,
+  onDeleteMemory,
   isLoading = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<MediaFilterCategory>('ALL');
-  const [selectedMemoryDetail, setSelectedMemoryDetail] = useState<Memory | null>(null);
+  const [selectedMemoryDetailId, setSelectedMemoryDetailId] = useState<string | null>(null);
+  const [confirmDeleteMemoryId, setConfirmDeleteMemoryId] = useState<string | null>(null);
+  const [deletingMemoryId, setDeletingMemoryId] = useState<string | null>(null);
   const [activeAudioPlayingId, setActiveAudioPlayingId] = useState<string | null>(null);
+
+  const selectedMemoryDetail = useMemo(
+    () => (selectedMemoryDetailId ? memories.find((m) => m.id === selectedMemoryDetailId) || null : null),
+    [memories, selectedMemoryDetailId]
+  );
+
+  const setSelectedMemoryDetail = (mem: Memory | null) => {
+    setSelectedMemoryDetailId(mem ? mem.id : null);
+  };
 
   // Map of members by id for instant lookups
   const membersById = useMemo(() => {
@@ -770,19 +786,68 @@ export const MemoriesSidePanel: React.FC<MemoriesSidePanelProps> = ({
                         </div>
                       )}
 
-                      {/* Contributor / Added by & Details Link */}
-                      <div className="pt-2 border-t border-[#F5E7A3] flex items-center justify-between text-[11px] text-[#263449]/75">
-                        <span>
+                      {/* Contributor / Added by, Delete & Details Link */}
+                      <div className="pt-2 border-t border-[#F5E7A3] flex items-center justify-between gap-2 text-[11px] text-[#263449]/75">
+                        <span className="truncate">
                           Added by <strong className="text-[#263449]">{authorName}</strong>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedMemoryDetail(mem)}
-                          className="text-[#263449] hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
-                        >
-                          <span>Details</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onDeleteMemory && (
+                            confirmDeleteMemoryId === mem.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingMemoryId === mem.id}
+                                  data-testid={`confirm-delete-memory-card-${mem.id}`}
+                                  onClick={async () => {
+                                    setDeletingMemoryId(mem.id);
+                                    try {
+                                      const ok = await onDeleteMemory(mem.id);
+                                      if (ok !== false) {
+                                        setConfirmDeleteMemoryId(null);
+                                        if (selectedMemoryDetailId === mem.id) {
+                                          setSelectedMemoryDetailId(null);
+                                        }
+                                      }
+                                    } finally {
+                                      setDeletingMemoryId(null);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingMemoryId === mem.id ? 'Deleting...' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingMemoryId === mem.id}
+                                  onClick={() => setConfirmDeleteMemoryId(null)}
+                                  className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid={`delete-memory-card-${mem.id}`}
+                                onClick={() => setConfirmDeleteMemoryId(mem.id)}
+                                className="p-1 rounded-md text-red-600/80 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                                title="Delete memory and its media"
+                                aria-label={`Delete memory ${mem.title}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMemoryDetail(mem)}
+                            className="text-[#263449] hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <span>Details</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -799,6 +864,8 @@ export const MemoriesSidePanel: React.FC<MemoriesSidePanelProps> = ({
         onClose={() => setSelectedMemoryDetail(null)}
         memory={selectedMemoryDetail}
         members={members}
+        onDeleteMedia={onDeleteMedia}
+        onDeleteMemory={onDeleteMemory}
         onSelectMember={(m) => {
           setSelectedMemoryDetail(null);
           onClose();

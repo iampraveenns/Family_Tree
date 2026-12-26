@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
+import { PasswordInput } from '../../components/ui/PasswordInput.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { setAuthTokens, clearMasterAdminBackupSession } from '../../utils/api.ts';
 import { useFamilyStore } from '../../stores/useFamilyStore.ts';
@@ -223,9 +224,8 @@ export const RegisterPage: React.FC = () => {
               required
             />
 
-            <Input
+            <PasswordInput
               label="Password"
-              type="password"
               value={password}
               onChange={(e) => handlePasswordChange(e.target.value)}
               placeholder="Enter your password"

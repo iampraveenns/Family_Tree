@@ -236,7 +236,13 @@ export class ArchiveExportService {
     for (const med of familyMedia) {
       if (!med.storageKey) continue;
       try {
-        const fileBuffer = await storageService.getFileBuffer(med.storageKey);
+        let fileBuffer: Buffer;
+        if (med.storageProvider === 'local') {
+          const { getLegacyLocalStorageService } = await import('../storage/MediaStorageService.ts');
+          fileBuffer = await getLegacyLocalStorageService().getFileBuffer(med.storageKey);
+        } else {
+          fileBuffer = await storageService.getFileBuffer(med.storageKey);
+        }
         const safeName = (med.originalFileName || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
         const mediaPath = `media/${med._id}_${safeName}`;
         const sha = this.computeSha256(fileBuffer);

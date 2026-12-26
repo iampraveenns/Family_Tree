@@ -1,7 +1,8 @@
 import crypto from 'crypto';
+import os from 'os';
 import path from 'path';
 import fs from 'fs';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import sharp from 'sharp';
 import { config } from '../config/index.ts';
 import { logger } from '../utils/logger.ts';
@@ -9,8 +10,8 @@ import { ValidationError } from '../utils/errors.ts';
 import { getMediaStorageService } from './storage/MediaStorageService.ts';
 import { MediaProcessingStatus } from '../constants/index.ts';
 
-export const MAX_IMAGE_TARGET_BYTES = 5 * 1024 * 1024; // 5MB target limit
-export const MAX_VIDEO_TARGET_BYTES = 15 * 1024 * 1024; // 15MB target limit
+export const MAX_IMAGE_TARGET_BYTES = 1 * 1024 * 1024; // 1 MB strict target limit
+export const MAX_VIDEO_TARGET_BYTES = 5 * 1024 * 1024; // 5 MB strict target limit
 
 export const ALLOWED_MIME_TYPES = new Set([
   // Images
@@ -171,6 +172,10 @@ export function verifyMagicBytes(buffer: Buffer, mime: string): boolean {
 export interface ProcessedMediaOutput {
   originalFileName: string;
   storageKey: string;
+  storageProvider: 'appwrite' | 'local' | 's3' | 'external';
+  appwriteFileId?: string;
+  appwriteThumbnailFileId?: string;
+  appwriteBucketId?: string;
   mimeType: string;
   fileSize: number;
   sha256Checksum: string;
@@ -181,19 +186,27 @@ export interface ProcessedMediaOutput {
   processingStatus: MediaProcessingStatus;
 }
 
+const PROFILE_PHOTO_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
 export class MediaProcessingService {
   private isFFmpegInstalled: boolean | null = null;
 
   /**
-   * Safe check for FFmpeg binary in environment without crashing.
+   * Safe check for FFmpeg binary in environment without crashing or invoking a shell.
    */
-  private checkFFmpegAvailability(): boolean {
+  public checkFFmpegAvailability(): boolean {
     if (this.isFFmpegInstalled !== null) {
       return this.isFFmpegInstalled;
     }
 
     try {
-      execSync('ffmpeg -version', { stdio: 'ignore', timeout: 1000 });
+      execFileSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 2000 });
       this.isFFmpegInstalled = true;
     } catch {
       this.isFFmpegInstalled = false;
@@ -249,128 +262,257 @@ export class MediaProcessingService {
   }
 
   /**
-   * Automatically compresses image buffer down to meet or stay under MAX_IMAGE_TARGET_BYTES (5MB).
+   * Automatically compresses image buffer to meet or stay under MAX_IMAGE_TARGET_BYTES (1 MB).
+   * Preserves EXIF orientation and validates the resulting image header.
+   * Throws ValidationError if the image cannot be compressed within 1 MB.
    */
-  async compressImageBuffer(buffer: Buffer, mimeType: string): Promise<{ buffer: Buffer; mimeType: string }> {
-    if (buffer.length <= MAX_IMAGE_TARGET_BYTES) {
+  async compressImageBuffer(
+    buffer: Buffer,
+    mimeType: string,
+    targetLimitBytes: number = MAX_IMAGE_TARGET_BYTES
+  ): Promise<{ buffer: Buffer; mimeType: string }> {
+    if (buffer.length <= targetLimitBytes) {
       return { buffer, mimeType };
     }
 
     logger.info(
-      { originalSize: buffer.length, targetLimit: MAX_IMAGE_TARGET_BYTES },
-      'Auto-compressing image exceeding 5MB limit'
+      { originalSize: buffer.length, targetLimit: targetLimitBytes },
+      'Auto-compressing image exceeding 1 MB limit'
     );
 
     try {
-      const img = sharp(buffer);
-      const meta = await img.metadata();
-      const currentWidth = meta.width || 3840;
-      const currentHeight = meta.height || 2160;
+      const meta = await sharp(buffer).metadata();
+      const sourceWidth = meta.width || 2560;
 
-      // Iterative quality / dimension scaling down to target size
-      let quality = 85;
-      let targetWidth = Math.min(currentWidth, 2560);
-      let compressed = await sharp(buffer)
-        .rotate()
-        .resize({ width: targetWidth, withoutEnlargement: true })
-        .webp({ quality })
-        .toBuffer();
+      const attempts: Array<{ maxWidth: number; quality: number; format: 'webp' | 'jpeg' }> = [
+        { maxWidth: Math.min(sourceWidth, 1920), quality: 82, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 1600), quality: 72, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 1280), quality: 62, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 1024), quality: 52, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 800), quality: 42, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 640), quality: 32, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 480), quality: 22, format: 'webp' },
+        { maxWidth: Math.min(sourceWidth, 640), quality: 40, format: 'jpeg' },
+        { maxWidth: Math.min(sourceWidth, 480), quality: 28, format: 'jpeg' },
+      ];
 
-      while (compressed.length > MAX_IMAGE_TARGET_BYTES && quality > 40) {
-        quality -= 15;
-        targetWidth = Math.round(targetWidth * 0.85);
-        compressed = await sharp(buffer)
+      let bestBuffer: Buffer | null = null;
+      let bestMime = mimeType;
+
+      for (const step of attempts) {
+        let pipeline = sharp(buffer)
           .rotate()
-          .resize({ width: targetWidth, withoutEnlargement: true })
-          .webp({ quality })
-          .toBuffer();
+          .resize({ width: Math.max(1, step.maxWidth), withoutEnlargement: true });
+
+        let candidate: Buffer;
+        let candidateMime: string;
+
+        if (step.format === 'webp') {
+          candidate = await pipeline.webp({ quality: step.quality, effort: 4 }).toBuffer();
+          candidateMime = 'image/webp';
+        } else {
+          candidate = await pipeline.jpeg({ quality: step.quality, mozjpeg: true }).toBuffer();
+          candidateMime = 'image/jpeg';
+        }
+
+        if (!bestBuffer || candidate.length < bestBuffer.length) {
+          bestBuffer = candidate;
+          bestMime = candidateMime;
+        }
+
+        if (candidate.length <= targetLimitBytes && verifyMagicBytes(candidate, candidateMime)) {
+          logger.info(
+            {
+              originalSize: buffer.length,
+              finalSize: candidate.length,
+              mimeType: candidateMime,
+              ratio: (candidate.length / buffer.length).toFixed(2),
+            },
+            'Image successfully auto-compressed within 1 MB target'
+          );
+          return { buffer: candidate, mimeType: candidateMime };
+        }
       }
 
-      logger.info(
-        { finalSize: compressed.length, ratio: (compressed.length / buffer.length).toFixed(2) },
-        'Image successfully auto-compressed below 5MB'
-      );
+      if (bestBuffer && bestBuffer.length <= targetLimitBytes && verifyMagicBytes(bestBuffer, bestMime)) {
+        return { buffer: bestBuffer, mimeType: bestMime };
+      }
 
-      return { buffer: compressed, mimeType: 'image/webp' };
+      throw new ValidationError(
+        `Image could not be compressed to 1 MB or less (smallest size: ${
+          bestBuffer ? (bestBuffer.length / (1024 * 1024)).toFixed(2) : (buffer.length / (1024 * 1024)).toFixed(2)
+        } MB). Please choose a smaller or lower-resolution image.`
+      );
     } catch (err) {
-      logger.warn({ err }, 'Image auto-compression fallback note');
-      return { buffer, mimeType };
+      if (err instanceof ValidationError) {
+        throw err;
+      }
+      logger.warn({ err }, 'Image auto-compression failed for oversized upload');
+      throw new ValidationError(
+        'Image exceeds the 1 MB upload limit and could not be compressed cleanly. Please upload a valid image of 1 MB or less.'
+      );
     }
   }
 
   /**
-   * Automatically compresses video buffer down to meet or stay under MAX_VIDEO_TARGET_BYTES (15MB).
-   * Employs FFmpeg with fast two-pass or calculated target bitrate if file > 15MB.
+   * Automatically compresses video buffer to meet or stay under MAX_VIDEO_TARGET_BYTES (5 MB).
+   * Uses FFmpeg via execFileSync (no shell interpolation) with multi-pass bitrate/resolution scaling.
+   * Throws ValidationError if FFmpeg is unavailable or output still exceeds 5 MB.
    */
-  async compressVideoBuffer(buffer: Buffer, extension: string): Promise<{ buffer: Buffer; mimeType: string }> {
-    if (buffer.length <= MAX_VIDEO_TARGET_BYTES) {
-      return { buffer, mimeType: 'video/mp4' };
+  async compressVideoBuffer(
+    buffer: Buffer,
+    extension: string,
+    originalMimeType: string = 'video/mp4',
+    targetLimitBytes: number = MAX_VIDEO_TARGET_BYTES
+  ): Promise<{ buffer: Buffer; mimeType: string }> {
+    if (buffer.length <= targetLimitBytes) {
+      return { buffer, mimeType: originalMimeType };
     }
 
     if (!this.checkFFmpegAvailability()) {
-      logger.warn('FFmpeg unavailable; storing original video');
-      return { buffer, mimeType: 'video/mp4' };
+      throw new ValidationError(
+        'Video exceeds the 5 MB upload limit and server-side video compression (FFmpeg) is unavailable. Please compress or trim the video to 5 MB or less before uploading.'
+      );
     }
 
-    const uniqueTag = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const inExt = extension.startsWith('.') ? extension : `.${extension}`;
-    const tempInput = path.join('/tmp', `raw_vid_${uniqueTag}${inExt}`);
-    const tempOutput = path.join('/tmp', `compressed_vid_${uniqueTag}.mp4`);
+    const uniqueTag = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    const safeExt = (extension || '.mp4').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
+    const inExt = safeExt.startsWith('.') ? safeExt : `.${safeExt || 'mp4'}`;
+    const tempDir = os.tmpdir();
+    const tempInput = path.join(tempDir, `fr_raw_vid_${uniqueTag}${inExt}`);
+    const tempOutputs: string[] = [];
 
     logger.info(
-      { originalSize: buffer.length, targetLimit: MAX_VIDEO_TARGET_BYTES },
-      'Auto-compressing video exceeding 15MB limit'
+      { originalSize: buffer.length, targetLimit: targetLimitBytes },
+      'Auto-compressing video exceeding 5 MB limit'
     );
 
     try {
       await fs.promises.writeFile(tempInput, buffer);
 
-      // Probe duration if possible, otherwise default to a safe target bitrate of 1.2M
-      let targetBitrate = '1200k';
+      // Probe duration safely via ffprobe (no shell)
+      let durationSec = 0;
       try {
-        const probeOut = execSync(
-          `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${tempInput}"`,
-          { timeout: 5000, encoding: 'utf8' }
+        const probeOut = execFileSync(
+          'ffprobe',
+          [
+            '-v', 'error',
+            '-show_entries', 'format=duration',
+            '-of', 'default=noprint_wrappers=1:nokey=1',
+            tempInput,
+          ],
+          { timeout: 10000, encoding: 'utf8' }
         ).trim();
-        const durationSec = parseFloat(probeOut);
-        if (!isNaN(durationSec) && durationSec > 0) {
-          // Target 14MB total (leaving 1MB safety margin)
-          // Total bits = 14 * 8 * 1024 * 1024 = 117,440,512 bits
-          // Audio = 96k, Video = Total / duration - Audio
-          const targetTotalBits = 14 * 8 * 1024 * 1024;
-          const calcBitrateBps = Math.floor(targetTotalBits / durationSec) - 96000;
-          const safeBitrateKbps = Math.max(350, Math.min(2500, Math.floor(calcBitrateBps / 1000)));
-          targetBitrate = `${safeBitrateKbps}k`;
+        const parsed = parseFloat(probeOut);
+        if (!Number.isNaN(parsed) && parsed > 0) {
+          durationSec = parsed;
         }
       } catch {
-        // Fallback default bitrate
+        durationSec = 0;
       }
 
-      // Transcode using fast h264 preset with max dimension 1280 (720p HD)
-      execSync(
-        `ffmpeg -y -i "${tempInput}" -vf "scale='min(1280,iw)':-2" -c:v libx264 -preset fast -b:v ${targetBitrate} -maxrate ${targetBitrate} -bufsize 2M -c:a aac -b:a 96k -movflags +faststart "${tempOutput}"`,
-        { timeout: 60000, stdio: 'ignore' }
+      const passes = [
+        { maxWidth: 1280, targetBytes: Math.floor(targetLimitBytes * 0.90), audioKbps: 64, mono: false, preset: 'fast' },
+        { maxWidth: 854, targetBytes: Math.floor(targetLimitBytes * 0.80), audioKbps: 48, mono: true, preset: 'veryfast' },
+        { maxWidth: 640, targetBytes: Math.floor(targetLimitBytes * 0.68), audioKbps: 40, mono: true, preset: 'veryfast' },
+      ];
+
+      let bestSize = buffer.length;
+
+      for (let i = 0; i < passes.length; i++) {
+        const pass = passes[i];
+        const tempOutput = path.join(tempDir, `fr_compressed_vid_${uniqueTag}_p${i + 1}.mp4`);
+        tempOutputs.push(tempOutput);
+
+        let videoBitrateKbps = 500;
+        if (durationSec > 0) {
+          const totalBits = pass.targetBytes * 8;
+          const totalBps = Math.floor(totalBits / durationSec);
+          const audioBps = pass.audioKbps * 1000;
+          videoBitrateKbps = Math.floor((totalBps - audioBps) / 1000);
+          if (videoBitrateKbps < 80) {
+            videoBitrateKbps = 80;
+          } else if (videoBitrateKbps > 2000) {
+            videoBitrateKbps = 2000;
+          }
+        } else {
+          videoBitrateKbps = i === 0 ? 600 : i === 1 ? 350 : 200;
+        }
+
+        const bufSizeKbps = Math.max(256, videoBitrateKbps * 2);
+        const args = [
+          '-y',
+          '-i', tempInput,
+          '-vf', `scale='min(${pass.maxWidth},iw)':-2`,
+          '-c:v', 'libx264',
+          '-preset', pass.preset,
+          '-pix_fmt', 'yuv420p',
+          '-b:v', `${videoBitrateKbps}k`,
+          '-maxrate', `${videoBitrateKbps}k`,
+          '-bufsize', `${bufSizeKbps}k`,
+          '-c:a', 'aac',
+          '-b:a', `${pass.audioKbps}k`,
+          ...(pass.mono ? ['-ac', '1'] : []),
+          '-movflags', '+faststart',
+          tempOutput,
+        ];
+
+        try {
+          execFileSync('ffmpeg', args, { timeout: 120000, stdio: 'ignore' });
+        } catch (passErr) {
+          logger.warn({ pass: i + 1, passErr }, 'FFmpeg compression pass failed');
+          continue;
+        }
+
+        if (fs.existsSync(tempOutput)) {
+          const stat = await fs.promises.stat(tempOutput);
+          if (stat.size > 0 && stat.size < bestSize) {
+            bestSize = stat.size;
+          }
+          if (stat.size > 0 && stat.size <= targetLimitBytes) {
+            const compressedBuffer = await fs.promises.readFile(tempOutput);
+            if (!verifyMagicBytes(compressedBuffer, 'video/mp4')) {
+              continue;
+            }
+            logger.info(
+              {
+                pass: i + 1,
+                originalSize: buffer.length,
+                finalSize: compressedBuffer.length,
+                ratio: (compressedBuffer.length / buffer.length).toFixed(2),
+              },
+              'Video successfully auto-compressed within 5 MB target'
+            );
+            return { buffer: compressedBuffer, mimeType: 'video/mp4' };
+          }
+        }
+      }
+
+      throw new ValidationError(
+        `Video could not be compressed to 5 MB or less (smallest output: ${(bestSize / (1024 * 1024)).toFixed(2)} MB). Please trim or lower the resolution of your video and try again.`
       );
-
-      if (fs.existsSync(tempOutput)) {
-        const compressedBuffer = await fs.promises.readFile(tempOutput);
-        logger.info(
-          { finalSize: compressedBuffer.length, ratio: (compressedBuffer.length / buffer.length).toFixed(2) },
-          'Video successfully auto-compressed below 15MB'
-        );
-        return { buffer: compressedBuffer, mimeType: 'video/mp4' };
+    } catch (err) {
+      if (err instanceof ValidationError) {
+        throw err;
       }
-    } catch (ffmpegErr) {
-      logger.warn({ ffmpegErr }, 'Video auto-transcoding fallback note; preserving original');
+      logger.warn({ err }, 'Video auto-compression failed for oversized upload');
+      throw new ValidationError(
+        'Video exceeds the 5 MB upload limit and could not be compressed automatically. Please upload a video of 5 MB or less.'
+      );
     } finally {
-      // Clean up temporary transcode files
-      try {
-        if (fs.existsSync(tempInput)) await fs.promises.unlink(tempInput);
-        if (fs.existsSync(tempOutput)) await fs.promises.unlink(tempOutput);
-      } catch {}
+      const toRemove = [tempInput, ...tempOutputs];
+      await Promise.all(
+        toRemove.map(async (filePath) => {
+          try {
+            if (fs.existsSync(filePath)) {
+              await fs.promises.unlink(filePath);
+            }
+          } catch {
+            // Best-effort temp cleanup
+          }
+        })
+      );
     }
-
-    return { buffer, mimeType: 'video/mp4' };
   }
 
   /**
@@ -382,14 +524,15 @@ export class MediaProcessingService {
 
   /**
    * Full processing pipeline:
-   * VALIDATE → AUTO-COMPRESS (Images <= 5MB, Videos <= 15MB) → CHECKSUM → STORE → THUMBNAIL → READY
+   * VALIDATE → AUTO-COMPRESS (Images <= 1 MB, Videos <= 5 MB) → CHECKSUM → STORE → THUMBNAIL → READY
+   * Cleans up any uploaded Appwrite objects if a later step in the pipeline fails.
    */
   async processUpload(
     file: Express.Multer.File,
     familyId: string,
     memoryId: string
   ): Promise<ProcessedMediaOutput> {
-    // 1. VALIDATE (Format & header integrity without file size blocks)
+    // 1. VALIDATE (Format & header integrity)
     this.validateFile(file);
 
     let activeBuffer = file.buffer;
@@ -397,19 +540,23 @@ export class MediaProcessingService {
     const cleanExt = path.extname(file.originalname).toLowerCase();
     let finalExt = cleanExt;
 
-    // 2. AUTOMATIC BACKGROUND COMPRESSION
+    // 2. AUTOMATIC COMPRESSION WITH STRICT SIZE CAPS (before any Appwrite upload)
     if (activeMime.startsWith('image/')) {
-      const comp = await this.compressImageBuffer(activeBuffer, activeMime);
+      const comp = await this.compressImageBuffer(activeBuffer, activeMime, MAX_IMAGE_TARGET_BYTES);
       activeBuffer = comp.buffer;
       activeMime = comp.mimeType;
       if (comp.mimeType === 'image/webp' && finalExt !== '.webp') {
         finalExt = '.webp';
+      } else if (comp.mimeType === 'image/jpeg' && finalExt !== '.jpg' && finalExt !== '.jpeg') {
+        finalExt = '.jpg';
       }
     } else if (activeMime.startsWith('video/')) {
-      const comp = await this.compressVideoBuffer(activeBuffer, cleanExt);
+      const comp = await this.compressVideoBuffer(activeBuffer, cleanExt, activeMime, MAX_VIDEO_TARGET_BYTES);
       activeBuffer = comp.buffer;
       activeMime = comp.mimeType;
-      finalExt = '.mp4';
+      if (comp.mimeType === 'video/mp4') {
+        finalExt = '.mp4';
+      }
     }
 
     // 3. CHECKSUM
@@ -422,47 +569,89 @@ export class MediaProcessingService {
     const safeFileName = `${sanitizedBase}${finalExt}`;
 
     const uniqueId = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-    const storageKey = `families/${familyId}/memories/${memoryId}/${uniqueId}${finalExt}`;
+    const logicalKey = `families/${familyId}/memories/${memoryId}/${uniqueId}${finalExt}`;
 
-    // 5. ASYNC STORAGE PROMISES
-    const saveOriginalPromise = storageService.saveFile(storageKey, activeBuffer, activeMime);
+    const uploadedKeys: string[] = [];
+    const uploadBinary = async (key: string, buf: Buffer, mime: string, fname: string) => {
+      if (typeof storageService.uploadFileWithMetadata === 'function') {
+        const result = await storageService.uploadFileWithMetadata(key, buf, mime, fname);
+        uploadedKeys.push(result.storageKey || (result.fileId ? `appwrite:${result.fileId}` : key));
+        return {
+          storageKey: result.storageKey,
+          storageProvider: (storageService.provider || 'appwrite') as 'appwrite' | 'local' | 's3' | 'external',
+          appwriteFileId: result.fileId,
+          appwriteBucketId: result.bucketId,
+        };
+      }
+      await storageService.saveFile(key, buf, mime);
+      uploadedKeys.push(key);
+      return {
+        storageKey: key,
+        storageProvider: (storageService.provider || 'local') as 'appwrite' | 'local' | 's3' | 'external',
+        appwriteFileId: undefined,
+        appwriteBucketId: undefined,
+      };
+    };
+
+    const cleanupUploaded = async () => {
+      for (const k of uploadedKeys) {
+        try {
+          await storageService.deleteFile(k);
+        } catch (cleanupErr) {
+          logger.warn({ key: k, cleanupErr }, 'Rollback cleanup failed for partially uploaded media');
+        }
+      }
+    };
 
     let width: number | undefined;
     let height: number | undefined;
     let duration: number | undefined;
     let thumbnailStorageKey: string | undefined;
-    let status = MediaProcessingStatus.READY;
+    let appwriteThumbnailFileId: string | undefined;
+    const status = MediaProcessingStatus.READY;
+    let originalResult: {
+      storageKey: string;
+      storageProvider: 'appwrite' | 'local' | 's3' | 'external';
+      appwriteFileId?: string;
+      appwriteBucketId?: string;
+    };
 
-    // 6. FAST THUMBNAIL GENERATION
     try {
-      if (activeMime.startsWith('image/')) {
-        const image = sharp(activeBuffer, { failOn: 'truncated' });
-        const metadata = await image.metadata();
+      // 5. Upload primary media file first so failures never leave partial thumbnails
+      originalResult = await uploadBinary(logicalKey, activeBuffer, activeMime, safeFileName);
 
-        if (metadata.width && metadata.height) {
-          width = metadata.width;
-          height = metadata.height;
-        }
+      // 6. Generate & upload thumbnail (best-effort; never corrupts primary)
+      try {
+        if (activeMime.startsWith('image/')) {
+          const image = sharp(activeBuffer, { failOn: 'truncated' });
+          const metadata = await image.metadata();
+          if (metadata.width && metadata.height) {
+            width = metadata.width;
+            height = metadata.height;
+          }
 
-        // Generate high-speed optimized thumbnail (max 400x400, webp effort 2)
-        const thumbBuffer = await sharp(activeBuffer)
-          .rotate()
-          .resize(400, 400, {
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .webp({ quality: 80, effort: 2 })
-          .toBuffer();
+          const thumbBuffer = await sharp(activeBuffer)
+            .rotate()
+            .resize(400, 400, {
+              fit: 'inside',
+              withoutEnlargement: true,
+            })
+            .webp({ quality: 80, effort: 2 })
+            .toBuffer();
 
-        thumbnailStorageKey = `families/${familyId}/memories/${memoryId}/thumbnails/${uniqueId}.webp`;
-        await Promise.all([
-          saveOriginalPromise,
-          storageService.saveFile(thumbnailStorageKey, thumbBuffer, 'image/webp'),
-        ]);
-      } else if (activeMime.startsWith('video/')) {
-        // Instant Video Poster generation
-        try {
-          const titleSafe = sanitizedBase.replace(/_/g, ' ').substring(0, 24);
+          const thumbLogicalKey = `families/${familyId}/memories/${memoryId}/thumbnails/${uniqueId}.webp`;
+          const thumbRes = await uploadBinary(thumbLogicalKey, thumbBuffer, 'image/webp', `thumb_${uniqueId}.webp`);
+          thumbnailStorageKey = thumbRes.storageKey;
+          appwriteThumbnailFileId = thumbRes.appwriteFileId;
+        } else if (activeMime.startsWith('video/')) {
+          const titleSafe = sanitizedBase
+            .replace(/_/g, ' ')
+            .substring(0, 24)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
           const svgPoster = `<svg width="480" height="270" viewBox="0 0 480 270" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <linearGradient id="vbg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -485,30 +674,26 @@ export class MediaProcessingService {
             .webp({ quality: 80, effort: 1 })
             .toBuffer();
 
-          thumbnailStorageKey = `families/${familyId}/memories/${memoryId}/thumbnails/${uniqueId}.webp`;
-          await Promise.all([
-            saveOriginalPromise,
-            storageService.saveFile(thumbnailStorageKey, thumbBuffer, 'image/webp'),
-          ]);
-        } catch (vidThumbErr) {
-          logger.warn({ vidThumbErr }, 'Video thumbnail generation note');
-          await saveOriginalPromise;
+          const thumbLogicalKey = `families/${familyId}/memories/${memoryId}/thumbnails/${uniqueId}.webp`;
+          const thumbRes = await uploadBinary(thumbLogicalKey, thumbBuffer, 'image/webp', `vthumb_${uniqueId}.webp`);
+          thumbnailStorageKey = thumbRes.storageKey;
+          appwriteThumbnailFileId = thumbRes.appwriteFileId;
         }
-      } else {
-        await saveOriginalPromise;
+      } catch (thumbErr) {
+        logger.warn({ thumbErr }, 'Non-fatal thumbnail generation/upload warning; primary media preserved');
       }
-    } catch (processError: any) {
-      await saveOriginalPromise.catch(() => {});
-      if (processError instanceof ValidationError) {
-        throw processError;
-      }
-      logger.warn({ processError }, 'Non-fatal media processing warning; original file preserved safely');
-      status = MediaProcessingStatus.READY;
+    } catch (uploadErr) {
+      await cleanupUploaded();
+      throw uploadErr;
     }
 
     return {
       originalFileName: safeFileName,
-      storageKey,
+      storageKey: originalResult.storageKey,
+      storageProvider: originalResult.storageProvider,
+      appwriteFileId: originalResult.appwriteFileId,
+      appwriteThumbnailFileId,
+      appwriteBucketId: originalResult.appwriteBucketId,
       mimeType: activeMime,
       fileSize: activeBuffer.length,
       sha256Checksum,
@@ -517,6 +702,119 @@ export class MediaProcessingService {
       duration,
       thumbnailStorageKey,
       processingStatus: status,
+    };
+  }
+
+  /**
+   * Processing pipeline dedicated to profile photos:
+   * VALIDATE IMAGE -> OPTIMIZE (max 800x800 WebP) -> THUMBNAIL (200x200 WebP) -> STORE IN APPWRITE
+   */
+  async processProfilePhotoUpload(
+    file: Express.Multer.File,
+    familyId: string,
+    memberId?: string
+  ): Promise<ProcessedMediaOutput> {
+    this.validateFile(file);
+
+    const declaredMime = file.mimetype.toLowerCase();
+    if (!PROFILE_PHOTO_MIME_TYPES.has(declaredMime)) {
+      throw new ValidationError('Profile photos must be JPEG, PNG, WebP, or GIF images.');
+    }
+
+    let optimizedBuffer = file.buffer;
+    let optimizedMime = declaredMime;
+    let width: number | undefined;
+    let height: number | undefined;
+    let thumbBuffer: Buffer | undefined;
+
+    try {
+      optimizedBuffer = await sharp(file.buffer)
+        .rotate()
+        .resize(800, 800, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 84 })
+        .toBuffer();
+      optimizedMime = 'image/webp';
+
+      const meta = await sharp(optimizedBuffer).metadata();
+      width = meta.width;
+      height = meta.height;
+
+      thumbBuffer = await sharp(optimizedBuffer)
+        .resize(200, 200, { fit: 'cover' })
+        .webp({ quality: 80 })
+        .toBuffer();
+    } catch (imgErr) {
+      logger.warn({ imgErr }, 'Profile photo resize skipped; enforcing 1 MB limit on original bytes');
+    }
+
+    if (optimizedBuffer.length > MAX_IMAGE_TARGET_BYTES) {
+      const comp = await this.compressImageBuffer(optimizedBuffer, optimizedMime, MAX_IMAGE_TARGET_BYTES);
+      optimizedBuffer = comp.buffer;
+      optimizedMime = comp.mimeType;
+    }
+
+    const sha256Checksum = this.computeChecksum(optimizedBuffer);
+    const storageService = getMediaStorageService();
+    const uniqueId = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    const ext = optimizedMime === 'image/webp' ? '.webp' : path.extname(file.originalname || '').toLowerCase() || '.jpg';
+    const rawBase = path.basename(file.originalname || 'profile', path.extname(file.originalname || ''));
+    const sanitizedBase = rawBase.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 60) || 'profile';
+    const safeFileName = `${sanitizedBase}${ext}`;
+    const scopeFolder = memberId ? `members/${memberId}` : 'profiles';
+    const logicalKey = `families/${familyId}/${scopeFolder}/${uniqueId}${ext}`;
+
+    const uploadBinary = async (key: string, buf: Buffer, mime: string, fname: string) => {
+      if (typeof storageService.uploadFileWithMetadata === 'function') {
+        const result = await storageService.uploadFileWithMetadata(key, buf, mime, fname);
+        return {
+          storageKey: result.storageKey,
+          storageProvider: (storageService.provider || 'appwrite') as 'appwrite' | 'local' | 's3' | 'external',
+          appwriteFileId: result.fileId,
+          appwriteBucketId: result.bucketId,
+        };
+      }
+      await storageService.saveFile(key, buf, mime);
+      return {
+        storageKey: key,
+        storageProvider: (storageService.provider || 'local') as 'appwrite' | 'local' | 's3' | 'external',
+        appwriteFileId: undefined,
+        appwriteBucketId: undefined,
+      };
+    };
+
+    const originalResult = await uploadBinary(logicalKey, optimizedBuffer, optimizedMime, safeFileName);
+    let thumbnailStorageKey: string | undefined;
+    let appwriteThumbnailFileId: string | undefined;
+
+    if (thumbBuffer) {
+      try {
+        const thumbRes = await uploadBinary(
+          `families/${familyId}/${scopeFolder}/thumbnails/${uniqueId}.webp`,
+          thumbBuffer,
+          'image/webp',
+          `thumb_${uniqueId}.webp`
+        );
+        thumbnailStorageKey = thumbRes.storageKey;
+        appwriteThumbnailFileId = thumbRes.appwriteFileId;
+      } catch (thumbErr) {
+        logger.warn({ thumbErr }, 'Profile thumbnail upload note; full profile image stored safely');
+      }
+    }
+
+    return {
+      originalFileName: safeFileName,
+      storageKey: originalResult.storageKey,
+      storageProvider: originalResult.storageProvider,
+      appwriteFileId: originalResult.appwriteFileId,
+      appwriteThumbnailFileId,
+      appwriteBucketId: originalResult.appwriteBucketId,
+      mimeType: optimizedMime,
+      fileSize: optimizedBuffer.length,
+      sha256Checksum,
+      width,
+      height,
+      thumbnailStorageKey,
+      processingStatus: MediaProcessingStatus.READY,
     };
   }
 }

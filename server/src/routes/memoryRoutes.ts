@@ -5,11 +5,10 @@ import { memoryRepository } from '../repositories/memoryRepository.ts';
 import { memoryService } from '../services/memoryService.ts';
 import { mediaService } from '../services/mediaService.ts';
 import { FamilyMembership } from '../models/FamilyMembership.ts';
-import { Family } from '../models/Family.ts';
 import { Media } from '../models/Media.ts';
 import { MemoryType, MediaProcessingStatus, MemoryStatus } from '../constants/index.ts';
 import { requireAuthentication } from '../middleware/auth.ts';
-import { NotFoundError, ValidationError } from '../utils/errors.ts';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.ts';
 import { sendSuccess } from '../utils/apiResponse.ts';
 import { config } from '../config/index.ts';
 
@@ -36,16 +35,14 @@ const upload = multer({
 
 const router = Router();
 
-// Helper to resolve familyId
+// Helper to resolve familyId strictly from request context or the caller's own active membership
 async function resolveFamilyId(req: any): Promise<string> {
   if (req.params.familyId) return req.params.familyId;
   if (req.body?.familyId) return req.body.familyId;
   if (req.query?.familyId) return req.query.familyId as string;
   const membership = await FamilyMembership.findOne({ userId: req.user?.userId, status: 'ACTIVE' });
   if (membership) return membership.familyId.toString();
-  const family = await Family.findOne();
-  if (family) return family._id.toString();
-  throw new ValidationError('Family ID is required to access memories');
+  throw new ForbiddenError('Active family membership or explicit familyId is required to access memories');
 }
 
 // Top-level POST /api/memories (handles JSON and video/media uploads)
@@ -86,30 +83,41 @@ router.post('/', requireAuthentication, upload.single('file') as any, async (req
 
     let uploadedMedia: any = null;
     if (req.file) {
-      uploadedMedia = await mediaService.uploadMedia(familyId, memory._id.toString(), req.user.userId, req.file);
+      try {
+        uploadedMedia = await mediaService.uploadMedia(familyId, memory._id.toString(), req.user.userId, req.file);
+      } catch (uploadErr) {
+        // Roll back the newly created Memory record so failed media uploads leave no orphan entries
+        await memoryRepository.delete(memory._id).catch(() => {});
+        throw uploadErr;
+      }
     } else if (req.body.mediaUrl) {
       // Store direct mediaUrl in Media collection
-      const isVid = declaredType === MemoryType.VIDEO;
-      const mediaDoc = await Media.create({
-        familyId,
-        memoryId: memory._id,
-        uploadedBy: req.user.userId,
-        originalFileName: title,
-        storageKey: req.body.mediaUrl,
-        mimeType: isVid ? 'video/mp4' : 'image/jpeg',
-        fileSize: 0,
-        sha256Checksum: 'external-' + Date.now(),
-        processingStatus: MediaProcessingStatus.READY,
-        visibility: memory.visibility,
-        status: MemoryStatus.ACTIVE,
-      });
-      if (mediaDoc) {
-        await memoryRepository.update(memory._id, { coverMediaId: mediaDoc._id });
-        uploadedMedia = {
-          ...mediaDoc.toObject(),
-          streamUrl: req.body.mediaUrl,
-          url: req.body.mediaUrl,
-        };
+      try {
+        const isVid = declaredType === MemoryType.VIDEO;
+        const mediaDoc = await Media.create({
+          familyId,
+          memoryId: memory._id,
+          uploadedBy: req.user.userId,
+          originalFileName: title,
+          storageKey: req.body.mediaUrl,
+          mimeType: isVid ? 'video/mp4' : 'image/jpeg',
+          fileSize: 0,
+          sha256Checksum: 'external-' + Date.now(),
+          processingStatus: MediaProcessingStatus.READY,
+          visibility: memory.visibility,
+          status: MemoryStatus.ACTIVE,
+        });
+        if (mediaDoc) {
+          await memoryRepository.update(memory._id, { coverMediaId: mediaDoc._id });
+          uploadedMedia = {
+            ...mediaDoc.toObject(),
+            streamUrl: req.body.mediaUrl,
+            url: req.body.mediaUrl,
+          };
+        }
+      } catch (mediaErr) {
+        await memoryRepository.delete(memory._id).catch(() => {});
+        throw mediaErr;
       }
     }
 
@@ -181,6 +189,17 @@ router.get('/:memoryId/media', requireAuthentication, async (req: any, res, next
     if (!memory) throw new NotFoundError('Memory not found');
     req.params.familyId = memory.familyId.toString();
     memoryController.getMemoryMedia(req, res, next);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:memoryId/media/:mediaId', requireAuthentication, async (req: any, res, next) => {
+  try {
+    const memory = await memoryRepository.findById(req.params.memoryId as string);
+    if (!memory) throw new NotFoundError('Memory not found');
+    req.params.familyId = memory.familyId.toString();
+    memoryController.deleteMemoryMedia(req, res, next);
   } catch (err) {
     next(err);
   }

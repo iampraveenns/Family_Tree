@@ -3,7 +3,7 @@ import { Memory, IMemory } from '../models/Memory.ts';
 import { Media } from '../models/Media.ts';
 import { FamilyMember } from '../models/FamilyMember.ts';
 import { MemoryType, MemoryVisibility, MemoryStatus } from '../constants/index.ts';
-import { getMediaStorageService } from '../services/storage/MediaStorageService.ts';
+import { getMediaStorageService, resolveSignedProfilePhotoUrl } from '../services/storage/MediaStorageService.ts';
 
 export interface MemoryFilterOptions {
   page?: number;
@@ -180,7 +180,7 @@ export class MemoryRepository {
       ]),
       Media.find({ memoryId: { $in: memoryIds }, status: MemoryStatus.ACTIVE }).lean(),
       FamilyMember.find({ familyId: new Types.ObjectId(familyId) })
-        .select('firstName lastName displayName profilePhoto gender')
+        .select('firstName lastName displayName profilePhoto profilePhotoMediaId gender')
         .lean(),
     ]);
 
@@ -202,14 +202,18 @@ export class MemoryRepository {
       const mId = med.memoryId.toString();
       const list = mediaByMemory.get(mId) || [];
       const medId = med._id.toString();
-      const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+      const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'stream' });
+      const signedViewUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'view' });
+      const signedDownloadUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'download' });
       const signedThumbUrl = med.thumbnailStorageKey
-        ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+        ? storageService.generateSignedUrl(medId, { isThumbnail: true, purpose: 'thumbnail' })
         : signedStreamUrl;
       list.push({
         ...med,
         id: medId,
         streamUrl: signedStreamUrl,
+        viewUrl: signedViewUrl,
+        downloadUrl: signedDownloadUrl,
         thumbnailUrl: signedThumbUrl,
         url: signedStreamUrl,
       });
@@ -222,14 +226,18 @@ export class MemoryRepository {
       let coverMediaObj = rawCover;
       if (rawCover && (rawCover._id || rawCover.id)) {
         const medId = (rawCover._id || rawCover.id).toString();
-        const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false });
+        const signedStreamUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'stream' });
+        const signedViewUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'view' });
+        const signedDownloadUrl = storageService.generateSignedUrl(medId, { isThumbnail: false, purpose: 'download' });
         const signedThumbUrl = rawCover.thumbnailStorageKey
-          ? storageService.generateSignedUrl(medId, { isThumbnail: true })
+          ? storageService.generateSignedUrl(medId, { isThumbnail: true, purpose: 'thumbnail' })
           : signedStreamUrl;
         coverMediaObj = {
           ...rawCover,
           id: medId,
           streamUrl: signedStreamUrl,
+          viewUrl: signedViewUrl,
+          downloadUrl: signedDownloadUrl,
           thumbnailUrl: signedThumbUrl,
           url: signedStreamUrl,
         };
@@ -247,8 +255,10 @@ export class MemoryRepository {
         resolvedAuthor = familyMembersByName.get(cleanName) || null;
       }
       const authorPhoto =
-        resolvedAuthor?.profilePhoto ||
-        (typeof m.addedByMemberId === 'object' ? m.addedByMemberId?.profilePhoto : null) ||
+        resolveSignedProfilePhotoUrl(resolvedAuthor?.profilePhoto, resolvedAuthor?.profilePhotoMediaId) ||
+        (typeof m.addedByMemberId === 'object'
+          ? resolveSignedProfilePhotoUrl(m.addedByMemberId?.profilePhoto, m.addedByMemberId?.profilePhotoMediaId)
+          : null) ||
         null;
 
       return {

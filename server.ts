@@ -71,17 +71,6 @@ async function initializeDatabaseState(): Promise<void> {
     logger.info({ demoErr }, 'Three-tier initialization note');
   }
 
-  // Clear memory posts to ensure initial memories count is 0 as requested
-  try {
-    const { Memory } = await import('./server/src/models/Memory.ts');
-    const { Media } = await import('./server/src/models/Media.ts');
-    const delMemories = await Memory.deleteMany({});
-    const delMedia = await Media.deleteMany({});
-    logger.info({ deletedMemories: delMemories.deletedCount, deletedMedia: delMedia.deletedCount }, 'Cleared memories: 0 memory posts in vault');
-  } catch (cleanMemErr) {
-    logger.warn({ cleanMemErr }, 'Memory reset encountered an issue, proceeding...');
-  }
-
   // Run memory type migration for legacy or removed categories
   try {
     const { runMemoryTypeMigration } = await import('./server/src/scripts/migrateMemoryTypes.ts');
@@ -110,17 +99,31 @@ async function bootstrap() {
     await connectAndInitialize();
   } else {
     let connected = false;
-    const reachable = await isConfiguredMongoReachable();
-    if (reachable) {
-      try {
-        connected = await connectAndInitialize();
-      } catch {
-        connected = false;
-      }
-    } else {
-      logger.info(
-        'External MongoDB cluster is unreachable from this container IP (check Atlas Network Access IP whitelist). Starting HTTP/Vite server in offline mode and monitoring for connectivity.'
+    const hasConfiguredMongoUri = Boolean((process.env.MONGODB_URI || '').trim());
+
+    try {
+      connected = await connectAndInitialize();
+    } catch (err: unknown) {
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      const redactedMsg = `${errorObj.name}: ${errorObj.message}`;
+      logger.error(
+        { errorName: errorObj.name, errorMessage: errorObj.message },
+        'External MongoDB connection attempt failed during startup; initiating in-memory fallback'
       );
+
+      if (hasConfiguredMongoUri) {
+        try {
+          connected = await database.connectMemoryFallback(redactedMsg);
+          if (connected && !dbInitialized) {
+            dbInitialized = true;
+            await initializeDatabaseState();
+          }
+        } catch (fallbackErr: unknown) {
+          const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+          logger.error({ error: fbMsg }, 'Embedded MongoDB Memory Server fallback also failed');
+          connected = false;
+        }
+      }
     }
 
     if (!connected && !reconnectTimer) {

@@ -23,6 +23,109 @@ import { Modal } from '../ui/Modal.tsx';
 import { MemberAvatar } from '../ui/MemberAvatar.tsx';
 import { Button } from '../ui/Button.tsx';
 
+const MAX_IMAGE_BYTES = 1 * 1024 * 1024; // 1 MB target
+const MAX_VIDEO_BYTES = 5 * 1024 * 1024; // 5 MB target
+
+async function compressImageClientSide(file: File, targetBytes: number = MAX_IMAGE_BYTES): Promise<File> {
+  if (file.size <= targetBytes) return file;
+  if (typeof document === 'undefined') return file;
+
+  let source: ImageBitmap | HTMLImageElement;
+  let width = 0;
+  let height = 0;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } catch {
+      const img = await loadHtmlImage(file);
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+    }
+  } else {
+    const img = await loadHtmlImage(file);
+    source = img;
+    width = img.naturalWidth || img.width;
+    height = img.naturalHeight || img.height;
+  }
+
+  if (!width || !height) {
+    if ('close' in source && typeof source.close === 'function') source.close();
+    return file;
+  }
+
+  const attempts: Array<{ maxWidth: number; quality: number; type: string; ext: string }> = [
+    { maxWidth: 1920, quality: 0.82, type: 'image/webp', ext: '.webp' },
+    { maxWidth: 1600, quality: 0.72, type: 'image/webp', ext: '.webp' },
+    { maxWidth: 1280, quality: 0.62, type: 'image/webp', ext: '.webp' },
+    { maxWidth: 1024, quality: 0.52, type: 'image/webp', ext: '.webp' },
+    { maxWidth: 800, quality: 0.42, type: 'image/webp', ext: '.webp' },
+    { maxWidth: 640, quality: 0.42, type: 'image/jpeg', ext: '.jpg' },
+  ];
+
+  let smallest: File = file;
+
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    for (const step of attempts) {
+      const scale = Math.min(1, step.maxWidth / width);
+      const targetW = Math.max(1, Math.round(width * scale));
+      const targetH = Math.max(1, Math.round(height * scale));
+      canvas.width = targetW;
+      canvas.height = targetH;
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.drawImage(source, 0, 0, targetW, targetH);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, step.type, step.quality)
+      );
+      if (!blob || blob.size === 0) continue;
+
+      const baseName = file.name.replace(/\.[^/.]+$/, '') || 'memory-photo';
+      const candidate = new File([blob], `${baseName}${step.ext}`, {
+        type: blob.type || step.type,
+        lastModified: file.lastModified,
+      });
+
+      if (candidate.size < smallest.size) {
+        smallest = candidate;
+      }
+      if (candidate.size <= targetBytes) {
+        return candidate;
+      }
+    }
+  } finally {
+    if ('close' in source && typeof source.close === 'function') {
+      source.close();
+    }
+  }
+
+  return smallest;
+}
+
+function loadHtmlImage(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
 export interface UploadNodeMemoryModalProps {
   isOpen: boolean;
   member?: FamilyMember | null;
@@ -62,6 +165,7 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
   const [dragActive, setDragActive] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [sizeNote, setSizeNote] = useState<string | null>(null);
   const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false);
   const [duplicateWarning, setDuplicateWarning] = useState<{
     isDuplicate: boolean;
@@ -93,6 +197,7 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
       setPreviewUrl(null);
       setFileType(null);
       setFormError(null);
+      setSizeNote(null);
       setDuplicateWarning(null);
     }
   }, [isOpen, member, members]);
@@ -126,11 +231,32 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
       URL.revokeObjectURL(previewUrl);
     }
 
-    const objectUrl = URL.createObjectURL(file);
-    setMediaFile(file);
+    let finalFile = file;
+    let nextSizeNote: string | null = null;
+
+    if (isImage && file.size > MAX_IMAGE_BYTES) {
+      try {
+        const compressed = await compressImageClientSide(file, MAX_IMAGE_BYTES);
+        if (compressed.size < file.size) {
+          finalFile = compressed;
+          nextSizeNote =
+            compressed.size <= MAX_IMAGE_BYTES
+              ? `Image optimized: ${(file.size / (1024 * 1024)).toFixed(2)} MB → ${(compressed.size / (1024 * 1024)).toFixed(2)} MB`
+              : `Image compressed to ${(compressed.size / (1024 * 1024)).toFixed(2)} MB; server will compress further to ≤ 1 MB.`;
+        }
+      } catch {
+        nextSizeNote = 'Image exceeds 1 MB; server will compress it to ≤ 1 MB on upload.';
+      }
+    } else if (isVideo && file.size > MAX_VIDEO_BYTES) {
+      nextSizeNote = `Video is ${(file.size / (1024 * 1024)).toFixed(2)} MB; server will compress it to ≤ 5 MB (or reject if it cannot fit within 5 MB).`;
+    }
+
+    const objectUrl = URL.createObjectURL(finalFile);
+    setMediaFile(finalFile);
     setPreviewUrl(objectUrl);
     setFileType(isImage ? 'image' : isVideo ? 'video' : 'audio');
     setFormError(null);
+    setSizeNote(nextSizeNote);
     setDuplicateWarning(null);
 
     // Auto set title if empty
@@ -437,6 +563,7 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
                       setMediaFile(null);
                       setPreviewUrl(null);
                       setFileType(null);
+                      setSizeNote(null);
                       setDuplicateWarning(null);
                     }}
                     className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 text-slate-700 hover:bg-white border border-slate-200 shadow-sm transition-colors cursor-pointer"
@@ -465,6 +592,12 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
                     Change file
                   </button>
                 </div>
+
+                {sizeNote && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-medium text-left">
+                    {sizeNote}
+                  </div>
+                )}
 
                 {isCheckingDuplicate && (
                   <div className="text-[11px] text-[#2563EB] flex items-center justify-center gap-1.5 py-1">
@@ -506,7 +639,7 @@ export const UploadNodeMemoryModal: React.FC<UploadNodeMemoryModalProps> = ({
                   </button>
                 </p>
                 <p className="text-[10px] text-[#64748B] mt-0.5">
-                  Supports photos, videos, and audios (auto-compressed in background)
+                  Images auto-compressed to ≤ 1 MB • Videos auto-compressed to ≤ 5 MB
                 </p>
               </div>
             )}

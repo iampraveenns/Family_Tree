@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card.tsx';
 import { Input } from '../../components/ui/Input.tsx';
+import { PasswordInput } from '../../components/ui/PasswordInput.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { Modal } from '../../components/ui/Modal.tsx';
 import {
@@ -737,12 +738,15 @@ export const SuperAdminDashboard: React.FC = () => {
                     required
                   />
                   {/* Admin Password */}
-                  <Input
+                  <PasswordInput
                     label={editingCustomerId ? '7. Admin Password (leave blank to keep current)' : '7. Admin Password *'}
-                    type="text"
                     value={adminPassword}
                     onChange={(e) => setAdminPassword(e.target.value)}
                     placeholder="Set Admin Password"
+                    leftIcon={<Lock className="w-3.5 h-3.5 text-indigo-400" />}
+                    resetKey={editingCustomerId}
+                    showLabel="Show admin password"
+                    hideLabel="Hide admin password"
                     required={!editingCustomerId}
                   />
                 </div>
@@ -763,12 +767,15 @@ export const SuperAdminDashboard: React.FC = () => {
                     required
                   />
                   {/* Viewer Password */}
-                  <Input
+                  <PasswordInput
                     label={editingCustomerId ? '9. Viewer Password (leave blank to keep current)' : '9. Viewer Password *'}
-                    type="text"
                     value={viewerPassword}
                     onChange={(e) => setViewerPassword(e.target.value)}
                     placeholder="Set Viewer Password"
+                    leftIcon={<Lock className="w-3.5 h-3.5 text-sky-400" />}
+                    resetKey={editingCustomerId}
+                    showLabel="Show viewer password"
+                    hideLabel="Hide viewer password"
                     required={!editingCustomerId}
                   />
                 </div>
@@ -1009,24 +1016,28 @@ export const SuperAdminDashboard: React.FC = () => {
             />
 
             <div className="pt-1">
-              <Input
+              <PasswordInput
                 label="New Master Admin Password (leave blank to keep current)"
-                type="password"
                 value={superPasswordInput}
                 onChange={(e) => setSuperPasswordInput(e.target.value)}
                 placeholder="Enter new master password (min 4 characters)"
                 leftIcon={<Lock className="w-3.5 h-3.5 text-slate-400" />}
+                resetKey={isSettingsModalOpen}
+                showLabel="Show new password"
+                hideLabel="Hide new password"
               />
             </div>
 
             {superPasswordInput.trim().length > 0 && (
-              <Input
+              <PasswordInput
                 label="Confirm New Password *"
-                type="password"
                 value={superConfirmPasswordInput}
                 onChange={(e) => setSuperConfirmPasswordInput(e.target.value)}
                 placeholder="Re-type new password"
                 leftIcon={<Lock className="w-3.5 h-3.5 text-slate-400" />}
+                resetKey={isSettingsModalOpen}
+                showLabel="Show confirm password"
+                hideLabel="Hide confirm password"
                 required={superPasswordInput.trim().length > 0}
               />
             )}

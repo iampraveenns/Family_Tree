@@ -93,7 +93,7 @@ Peak Memory Era: ${peakDecade || 'modern decades'}
 Provide a warm, celebratory, and concise narrative.`;
 
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-2.5-flash',
         contents: prompt,
       });
 

@@ -5,7 +5,9 @@ import { z } from 'zod';
 import dotenv from 'dotenv';
 import { logger } from '../utils/logger.ts';
 
-dotenv.config();
+if (process.env.NODE_ENV !== 'test' && process.env.VITEST === undefined) {
+  dotenv.config({ override: true });
+}
 
 const WEAK_JWT_SECRETS = new Set([
   'familyroots_jwt_development_secret_change_in_prod',
@@ -84,16 +86,83 @@ const envSchema = z.object({
   MONGODB_URI: z.string().default(''),
   JWT_SECRET: z.string().optional(),
   JWT_EXPIRES_IN: z.string().default('7d'),
-  STORAGE_PROVIDER: z.enum(['local', 's3', 'cloudinary']).default('local'),
+  GEMINI_API_KEY: z.string().optional(),
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+  STORAGE_PROVIDER: z.enum(['appwrite', 'local', 's3', 'cloudinary']).default('appwrite'),
   STORAGE_DIR: z.string().default('uploads'),
   STORAGE_ENDPOINT: z.string().optional(),
   STORAGE_BUCKET: z.string().optional(),
   STORAGE_REGION: z.string().optional(),
   STORAGE_ACCESS_KEY: z.string().optional(),
   STORAGE_SECRET_KEY: z.string().optional(),
+  APPWRITE_ENDPOINT: z.string().optional(),
+  APPWRITE_PROJECT_ID: z.string().optional(),
+  APPWRITE_BUCKET_ID: z.string().optional(),
+  APPWRITE_API_KEY: z.string().optional(),
   MAX_FILE_SIZE_BYTES: z.coerce.number().default(1073741824), // 1GB limit allowing large files for automatic compression
   STORAGE_SIGNED_URL_EXPIRES_SECONDS: z.coerce.number().default(3600), // 1 hour access token
 });
+
+export function getAppwriteDiagnostics(rawEnv: Record<string, string | undefined> = process.env) {
+  const endpoint = (rawEnv.APPWRITE_ENDPOINT || '').trim();
+  const projectId = (rawEnv.APPWRITE_PROJECT_ID || '').trim();
+  const bucketId = (rawEnv.APPWRITE_BUCKET_ID || '').trim();
+  const apiKey = (rawEnv.APPWRITE_API_KEY || '').trim();
+
+  const missingVars: string[] = [];
+  if (!endpoint) missingVars.push('APPWRITE_ENDPOINT');
+  if (!projectId) missingVars.push('APPWRITE_PROJECT_ID');
+  if (!bucketId) missingVars.push('APPWRITE_BUCKET_ID');
+  if (!apiKey) missingVars.push('APPWRITE_API_KEY');
+
+  const endpointHasPlaceholder =
+    endpoint.includes('<REGION>') || endpoint.includes('<region>') || endpoint.includes('YOUR_');
+  let endpointValid = false;
+  if (endpoint && !endpointHasPlaceholder) {
+    try {
+      const parsed = new URL(endpoint);
+      endpointValid = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      endpointValid = false;
+    }
+  }
+
+  return {
+    configured: missingVars.length === 0 && endpointValid,
+    endpointValid,
+    endpointHasPlaceholder,
+    missingVars,
+    bucketConfigured: Boolean(bucketId),
+  };
+}
+
+export function isAppwriteConfigured(rawEnv: Record<string, string | undefined> = process.env): boolean {
+  return getAppwriteDiagnostics(rawEnv).configured;
+}
+
+export function getJwtSecretSource(rawEnv: Record<string, string | undefined> = process.env): 'env' | 'dev-file' | 'ephemeral' {
+  const trimmed = (rawEnv.JWT_SECRET || '').trim();
+  if (trimmed && !WEAK_JWT_SECRETS.has(trimmed.toLowerCase())) {
+    return 'env';
+  }
+  const nodeEnv = (rawEnv.NODE_ENV || 'development').trim().toLowerCase();
+  if (nodeEnv !== 'production' && nodeEnv !== 'test') {
+    const devSecretPath = path.resolve(process.cwd(), '.jwt-dev-secret');
+    try {
+      if (fs.existsSync(devSecretPath)) {
+        const stored = fs.readFileSync(devSecretPath, 'utf8').trim();
+        if (stored.length >= MIN_PRODUCTION_JWT_SECRET_LENGTH && !WEAK_JWT_SECRETS.has(stored.toLowerCase())) {
+          return 'dev-file';
+        }
+      }
+    } catch {
+      // Ignore filesystem check errors
+    }
+  }
+  return 'ephemeral';
+}
 
 export function validateMongoUri(uri: string | undefined, nodeEnv: string): string {
   const trimmed = (uri || '').trim();

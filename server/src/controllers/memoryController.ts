@@ -4,7 +4,7 @@ import { mediaService } from '../services/mediaService.ts';
 import { mediaRepository } from '../repositories/mediaRepository.ts';
 import { getMediaStorageService } from '../services/storage/MediaStorageService.ts';
 import { sendSuccess } from '../utils/apiResponse.ts';
-import { UnauthorizedError, ValidationError } from '../utils/errors.ts';
+import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../utils/errors.ts';
 
 export class MemoryController {
   async createMemory(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -149,8 +149,43 @@ export class MemoryController {
       }
 
       const { familyId, memoryId } = req.params;
-      const media = await mediaService.uploadMedia(familyId, memoryId, userId, req.file);
+      const replaceExisting =
+        req.body?.replaceExisting === true ||
+        req.body?.replaceExisting === 'true' ||
+        req.query?.replace === 'true';
+      const replaceMediaId =
+        typeof req.body?.replaceMediaId === 'string' && req.body.replaceMediaId.trim()
+          ? req.body.replaceMediaId.trim()
+          : undefined;
+
+      const media = await mediaService.uploadMedia(familyId, memoryId, userId, req.file, {
+        replaceExisting,
+        replaceMediaId,
+      });
       sendSuccess(res, media, 'Media uploaded and processed successfully', 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async deleteMemoryMedia(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        throw new UnauthorizedError('Authentication required to delete media');
+      }
+
+      const { familyId, memoryId, mediaId } = req.params;
+      const media = await mediaRepository.findById(mediaId);
+      if (!media) {
+        throw new NotFoundError('Media file not found');
+      }
+      if (media.familyId.toString() !== familyId || media.memoryId?.toString() !== memoryId) {
+        throw new ForbiddenError('Media file does not belong to this memory');
+      }
+
+      const result = await mediaService.deleteMedia(mediaId, userId);
+      sendSuccess(res, result, 'Memory media deleted successfully');
     } catch (err) {
       next(err);
     }

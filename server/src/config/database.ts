@@ -21,6 +21,8 @@ class Database {
   private isConnecting = false;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private memoryServer: any = null;
+  private fallbackReason: string | null = null;
+  private lastConnectionError: string | null = null;
 
   private constructor() {
     mongoose.set('bufferCommands', false);
@@ -106,6 +108,8 @@ class Database {
       }
 
       logger.info('MONGODB_URI is not configured; bootstrapping embedded MongoDB Memory Server for local development/tests...');
+      this.fallbackReason = null;
+      this.lastConnectionError = null;
       return this.connectMemoryServer();
     }
 
@@ -117,6 +121,8 @@ class Database {
         connectTimeoutMS: 10000,
       });
       this.isConnecting = false;
+      this.fallbackReason = null;
+      this.lastConnectionError = null;
       return true;
     } catch (err: unknown) {
       this.isConnecting = false;
@@ -136,6 +142,11 @@ class Database {
         }
       }
 
+      const errorSummary = `${errorObj.name}: ${errorObj.message}${
+        serverErrors.length > 0 ? ` (${serverErrors.map((s) => s.error).join('; ')})` : ''
+      }`;
+      this.lastConnectionError = redactMongoUris(errorSummary);
+
       logger.error(
         {
           errorName: errorObj.name,
@@ -148,6 +159,28 @@ class Database {
     }
   }
 
+  public async connectMemoryFallback(reason: string): Promise<boolean> {
+    const nodeEnv = (process.env.NODE_ENV || config.NODE_ENV || 'development').trim().toLowerCase();
+    if (nodeEnv === 'production') {
+      throw new Error('In-memory MongoDB fallback is disabled in production.');
+    }
+    if (mongoose.connection.readyState === 1) {
+      return true;
+    }
+    if (this.isConnecting) {
+      return false;
+    }
+    this.isConnecting = true;
+    const sanitizedReason = redactMongoUris(reason);
+    this.fallbackReason = sanitizedReason;
+    this.lastConnectionError = sanitizedReason;
+    logger.warn(
+      { reason: sanitizedReason },
+      'Falling back to embedded MongoDB Memory Server after external MongoDB connection failure'
+    );
+    return this.connectMemoryServer();
+  }
+
   public async disconnect(): Promise<void> {
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();
@@ -158,6 +191,8 @@ class Database {
       this.memoryServer = null;
       logger.info('Embedded MongoDB Memory Server stopped');
     }
+    this.fallbackReason = null;
+    this.lastConnectionError = null;
   }
 
   private resolveProvider(isConnected: boolean): DatabaseProvider {
@@ -229,6 +264,18 @@ class Database {
       provider: this.resolveProvider(isConnected),
       host: isConnected ? mongoose.connection.host || undefined : undefined,
       name: dbName,
+    };
+  }
+
+  public getDiagnostics() {
+    const status = this.getStatus();
+    const configuredExternalUri = Boolean((process.env.MONGODB_URI || '').trim());
+    return {
+      ...status,
+      configuredExternalUri,
+      fallbackActive: status.isConnected && status.provider === 'in-memory' && configuredExternalUri,
+      fallbackReason: this.fallbackReason,
+      lastConnectionError: this.lastConnectionError,
     };
   }
 }

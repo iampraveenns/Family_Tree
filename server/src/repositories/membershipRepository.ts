@@ -24,7 +24,7 @@ export class MembershipRepository {
           const isSuperAdmin = user.role === Role.SUPER_ADMIN;
           const isAdmin = user.role === Role.ADMIN;
           const isViewer = user.role === Role.VIEWER;
-          const isAssignedFamily = !user.familyTreeId || user.familyTreeId === famObjId.toString();
+          const isAssignedFamily = Boolean(user.familyTreeId && user.familyTreeId === famObjId.toString());
 
           if (isSuperAdmin || (isAdmin && isAssignedFamily) || (isViewer && isAssignedFamily)) {
             const role = isSuperAdmin || isAdmin ? Role.ADMIN : Role.VIEWER;

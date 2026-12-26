@@ -241,34 +241,10 @@ export class MemoryService {
     actorUserId: string,
     familyId: string
   ): Promise<IFamilyMembership | null> {
-    let membership: IFamilyMembership | null = await membershipRepository.findByUserAndFamily(actorUserId, familyId);
-    if (!membership || membership.status !== 'ACTIVE') {
-      try {
-        const { User } = await import('../models/User.ts');
-        const user = await User.findById(actorUserId);
-        if (user && Types.ObjectId.isValid(familyId)) {
-          const { FamilyMembership } = await import('../models/FamilyMembership.ts');
-          const isSuperOrAdmin = user.role === Role.SUPER_ADMIN || user.role === Role.ADMIN;
-          const assignedRole = isSuperOrAdmin ? Role.ADMIN : Role.VIEWER;
-          membership = await FamilyMembership.findOneAndUpdate(
-            { userId: user._id, familyId: new Types.ObjectId(familyId) },
-            {
-              $setOnInsert: {
-                userId: user._id,
-                familyId: new Types.ObjectId(familyId),
-                role: assignedRole,
-                status: 'ACTIVE',
-                permissions: DEFAULT_ROLE_PERMISSIONS[assignedRole],
-              },
-            },
-            { upsert: true, new: true }
-          ).exec();
-        }
-      } catch {
-        // Graceful fallback
-      }
+    if (!Types.ObjectId.isValid(familyId)) {
+      return null;
     }
-    return membership;
+    return membershipRepository.findByUserAndFamily(actorUserId, familyId);
   }
 
   async getMemories(
@@ -386,6 +362,9 @@ export class MemoryService {
     const memory = await memoryRepository.findById(memoryId);
     if (!memory) {
       throw new NotFoundError('Memory not found');
+    }
+    if (memory.familyId.toString() !== familyId) {
+      throw new ForbiddenError('Memory does not belong to this family space');
     }
 
     const authResult = await authorizationService.canManageMemory(
@@ -538,6 +517,9 @@ export class MemoryService {
     if (!memory) {
       throw new NotFoundError('Memory not found');
     }
+    if (memory.familyId.toString() !== familyId) {
+      throw new ForbiddenError('Memory does not belong to this family space');
+    }
 
     const authResult = await authorizationService.canManageMemory(
       actorUserId,
@@ -549,8 +531,16 @@ export class MemoryService {
       throw new ForbiddenError(authResult.reason || 'Insufficient permissions to delete this memory');
     }
 
-    // Soft-delete / Archive memory
-    await memoryRepository.archive(memoryId);
+    // Delete all associated Appwrite-backed media files and Media DB docs first (idempotent on 404).
+    // Legacy Base64 profile photos are never touched.
+    const { mediaService } = await import('./mediaService.ts');
+    const mediaCleanup = await mediaService.deleteAllMediaForMemory(memoryId, familyId, actorUserId);
+
+    // Clear coverMediaId and archive memory
+    await memoryRepository.update(memoryId, {
+      status: MemoryStatus.ARCHIVED,
+      coverMediaId: undefined,
+    });
 
     await auditService.log(
       familyId,
@@ -558,10 +548,18 @@ export class MemoryService {
       AuditAction.MEMORY_ARCHIVED,
       'Memory',
       memoryId,
-      { title: memory.title }
+      {
+        title: memory.title,
+        deletedMediaCount: mediaCleanup.deletedCount,
+        deletedFileIds: mediaCleanup.deletedFileIds,
+      }
     );
 
-    return { success: true, message: 'Memory successfully archived' };
+    return {
+      success: true,
+      message: 'Memory and associated media successfully deleted',
+      deletedMediaCount: mediaCleanup.deletedCount,
+    };
   }
 
   async getStats(familyId: string, actorUserId: string) {

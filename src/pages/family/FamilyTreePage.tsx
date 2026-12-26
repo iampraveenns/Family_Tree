@@ -100,12 +100,16 @@ const FamilyTreeInner: React.FC = () => {
     }
   }, [navigate]);
 
+  const {
+    selectedBranchId: storeSelectedBranchId,
+    setSelectedBranchId: setStoreSelectedBranchId,
+  } = useFamilyStore();
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [drawerMember, setDrawerMember] = useState<FamilyMember | null>(null);
   const activeDrawerMember = drawerMember || selectedMember;
   const [drawerTab, setDrawerTab] = useState<'profile' | 'family' | 'memories' | 'timeline' | 'kinship'>('profile');
   const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
-  const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
+  const [selectedBranch, setSelectedBranchState] = useState<string | null>(storeSelectedBranchId);
   const [searchQuery, setSearchQuery] = useState('');
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -115,6 +119,18 @@ const FamilyTreeInner: React.FC = () => {
   const [isCreateFamilyOpen, setIsCreateFamilyOpen] = useState(false);
   const [isFamilyVaultDropdownOpen, setIsFamilyVaultDropdownOpen] = useState(false);
   const [isMemoriesSidebarOpen, setIsMemoriesSidebarOpen] = useState(false);
+
+  const selectedBranchRef = useRef<string | null>(selectedBranch);
+  selectedBranchRef.current = selectedBranch;
+
+  const setSelectedBranch = useCallback(
+    (branchId: string | null) => {
+      selectedBranchRef.current = branchId;
+      setSelectedBranchState(branchId);
+      setStoreSelectedBranchId(branchId);
+    },
+    [setStoreSelectedBranchId]
+  );
 
   // Normalize and deduplicate branches so each branch appears only once
   const deduplicatedBranches = useMemo(() => {
@@ -130,7 +146,7 @@ const FamilyTreeInner: React.FC = () => {
     return result;
   }, [branches]);
 
-  const { memories, fetchMemories } = useMemoryStore();
+  const { memories, fetchMemories, deleteMedia, archiveMemory } = useMemoryStore();
   const { events, fetchTimeline } = useTimelineStore();
   const { userPermissions, fetchPermissions } = useCollaborationStore();
 
@@ -168,6 +184,10 @@ const FamilyTreeInner: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const branchScrollRef = useRef<HTMLDivElement>(null);
   const hasInitialFitted = useRef(false);
+  const lastViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const pendingViewportRestoreRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const suppressAutoFitRef = useRef(false);
+  const lastFocusKeyRef = useRef<string>('false:');
 
   const handleScrollBranches = (direction: 'left' | 'right') => {
     if (branchScrollRef.current) {
@@ -243,7 +263,9 @@ const FamilyTreeInner: React.FC = () => {
         throw new Error(json?.message || 'Failed to update marriage date');
       }
 
+      const viewSnapshot = captureTreeViewSnapshot();
       await fetchFamilyTree(famId);
+      restoreTreeViewSnapshot(viewSnapshot);
 
       if (activeDrawerMember) {
         const refreshed = useFamilyStore.getState().members.find((m) => m.id === activeDrawerMember.id);
@@ -364,6 +386,9 @@ const FamilyTreeInner: React.FC = () => {
           houseName: data.houseName !== undefined ? data.houseName.trim() : undefined,
           location: data.location !== undefined ? data.location.trim() : undefined,
           profilePhoto: data.photoUrl !== undefined ? data.photoUrl.trim() : undefined,
+          profilePhotoMediaId: data.profilePhotoMediaId,
+          profilePhotoFileId: data.profilePhotoFileId,
+          profilePhotoStorageProvider: data.profilePhotoStorageProvider,
           biography: data.biography || undefined,
           nodeColor: data.nodeColor || undefined,
           branchIds: (() => {
@@ -435,7 +460,9 @@ const FamilyTreeInner: React.FC = () => {
           }
         }
 
+        const viewSnapshot = captureTreeViewSnapshot();
         await fetchFamilyTree(famId);
+        restoreTreeViewSnapshot(viewSnapshot);
 
         const refreshedMembers = useFamilyStore.getState().members;
         const refreshedMember = refreshedMembers.find((m) => m.id === targetMemberId || m.id === memberId);
@@ -502,7 +529,9 @@ const FamilyTreeInner: React.FC = () => {
           throw new Error(json?.message || json?.error?.message || 'Failed to update life status');
         }
 
+        const viewSnapshot = captureTreeViewSnapshot();
         await fetchFamilyTree(famId);
+        restoreTreeViewSnapshot(viewSnapshot);
 
         const refreshedMembers = useFamilyStore.getState().members;
         const refreshedMember = refreshedMembers.find((m) => m.id === memberId);
@@ -630,7 +659,9 @@ const FamilyTreeInner: React.FC = () => {
 
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
+        const viewSnapshot = captureTreeViewSnapshot();
         await fetchFamilyTree(famId);
+        restoreTreeViewSnapshot(viewSnapshot);
         const refreshedMembers = useFamilyStore.getState().members;
         const refreshedMember = refreshedMembers.find((m) => m.id === memberId);
 
@@ -1055,14 +1086,21 @@ const FamilyTreeInner: React.FC = () => {
     return () => ro.disconnect();
   }, []);
 
-  // Initial centering on brand new family load only (never jump on member count change or node additions)
+  // Initial centering on brand new family load only (never jump on member count change, node additions, or view restores)
   const lastVaultId = useRef<string | null>(null);
   useEffect(() => {
     if (layoutResult.nodes.length > 0) {
+      if (suppressAutoFitRef.current || pendingViewportRestoreRef.current) {
+        if (currentFamily?.id) lastVaultId.current = currentFamily.id;
+        hasInitialFitted.current = true;
+        return;
+      }
       const isNewFamily = currentFamily?.id && currentFamily.id !== lastVaultId.current;
       if (isNewFamily || !hasInitialFitted.current) {
         const timer = setTimeout(() => {
-          centerTreeCanvas(false);
+          if (!suppressAutoFitRef.current && !pendingViewportRestoreRef.current) {
+            centerTreeCanvas(false);
+          }
           hasInitialFitted.current = true;
           if (currentFamily?.id) lastVaultId.current = currentFamily.id;
         }, 150);
@@ -1071,8 +1109,75 @@ const FamilyTreeInner: React.FC = () => {
     }
   }, [layoutResult.nodes.length, currentFamily?.id, centerTreeCanvas]);
 
-  // When Focus Mode is toggled or member selected in focus mode: smooth pan & zoom
+  // Apply pending viewport restoration after ReactFlow updates nodes/layout
   useEffect(() => {
+    if (!pendingViewportRestoreRef.current || !reactFlowInstance?.setViewport) return;
+    const saved = pendingViewportRestoreRef.current;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        try {
+          reactFlowInstance.setViewport(saved, { duration: 0 });
+          lastViewportRef.current = saved;
+        } catch {}
+        pendingViewportRestoreRef.current = null;
+        suppressAutoFitRef.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [nodes, reactFlowInstance]);
+
+  // Persist non-fullscreen tree view preferences per family across re-renders
+  useEffect(() => {
+    const famId = currentFamily?.id;
+    if (!famId || typeof sessionStorage === 'undefined') return;
+    try {
+      const selectedBranchObj = deduplicatedBranches.find((b) => b.id === selectedBranch);
+      sessionStorage.setItem(
+        `familyroots_tree_view_${famId}`,
+        JSON.stringify({
+          selectedBranch,
+          selectedBranchName: selectedBranchObj?.name || null,
+          isFocusMode,
+          searchQuery,
+          showMiniMap,
+          selectedMemberId: selectedMember?.id || null,
+        })
+      );
+    } catch {}
+  }, [currentFamily?.id, selectedBranch, deduplicatedBranches, isFocusMode, searchQuery, showMiniMap, selectedMember?.id]);
+
+  // Restore saved branch/focus/search/minimap preferences when loading a family
+  const restoredPrefsFamilyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const famId = currentFamily?.id;
+    if (!famId || restoredPrefsFamilyRef.current === famId || typeof sessionStorage === 'undefined') return;
+    restoredPrefsFamilyRef.current = famId;
+    try {
+      const raw = sessionStorage.getItem(`familyroots_tree_view_${famId}`);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (typeof saved.isFocusMode === 'boolean') setIsFocusMode(saved.isFocusMode);
+      if (typeof saved.searchQuery === 'string') setSearchQuery(saved.searchQuery);
+      if (typeof saved.showMiniMap === 'boolean') setShowMiniMap(saved.showMiniMap);
+      if (saved.selectedBranch) {
+        setSelectedBranch(saved.selectedBranch);
+      }
+    } catch {}
+  }, [currentFamily?.id, setSelectedBranch]);
+
+  // When Focus Mode is explicitly toggled or selected member changes in focus mode: smooth pan & zoom
+  // Never re-pan solely because nodes updated after adding/editing another relative
+  useEffect(() => {
+    const nextFocusKey = `${isFocusMode}:${selectedMember?.id || ''}`;
+    if (nextFocusKey === lastFocusKeyRef.current) {
+      return;
+    }
+    lastFocusKeyRef.current = nextFocusKey;
+
     if (isFocusMode && selectedMember) {
       const selectedNode = nodes.find((n) => n.id === selectedMember.id);
       if (selectedNode) {
@@ -1084,7 +1189,7 @@ const FamilyTreeInner: React.FC = () => {
             const minY = Math.min(...focusedNodes.map((n) => n.position.y));
             const maxY = Math.max(...focusedNodes.map((n) => n.position.y + 160));
 
-            reactFlowInstance.fitBounds(
+            reactFlowInstance?.fitBounds?.(
               {
                 x: minX - 80,
                 y: minY - 80,
@@ -1096,7 +1201,7 @@ const FamilyTreeInner: React.FC = () => {
             return;
           }
         }
-        reactFlowInstance.setCenter(
+        reactFlowInstance?.setCenter?.(
           selectedNode.position.x + 140,
           selectedNode.position.y + 80,
           { zoom: 1.15, duration: 650 }
@@ -1109,7 +1214,7 @@ const FamilyTreeInner: React.FC = () => {
   const handleJumpToMember = (memberId: string) => {
     const targetNode = nodes.find((n) => n.id === memberId);
     if (targetNode) {
-      reactFlowInstance.setCenter(
+      reactFlowInstance?.setCenter?.(
         targetNode.position.x + 140,
         targetNode.position.y + 80,
         {
@@ -1129,6 +1234,78 @@ const FamilyTreeInner: React.FC = () => {
   const isFullscreenRef = useRef(false);
   isFullscreenRef.current = isFullscreen;
 
+  // Snapshot and restore active family tree view settings (fullscreen, viewport, branch filter, focus, search, minimap)
+  const captureTreeViewSnapshot = useCallback(() => {
+    let currentViewport = lastViewportRef.current;
+    try {
+      if (reactFlowInstance?.getViewport) {
+        currentViewport = reactFlowInstance.getViewport();
+        lastViewportRef.current = currentViewport;
+      }
+    } catch {}
+
+    const activeBranchId = selectedBranchRef.current;
+    const activeBranchName = activeBranchId
+      ? deduplicatedBranches.find((b) => b.id === activeBranchId)?.name || null
+      : null;
+
+    if (currentViewport) {
+      pendingViewportRestoreRef.current = currentViewport;
+      suppressAutoFitRef.current = true;
+    }
+
+    return {
+      isFullscreen: isFullscreenRef.current,
+      viewport: currentViewport,
+      selectedBranch: activeBranchId,
+      selectedBranchName: activeBranchName,
+      isFocusMode,
+      searchQuery,
+      showMiniMap,
+      selectedMemberId: selectedMember?.id || null,
+    };
+  }, [reactFlowInstance, deduplicatedBranches, isFocusMode, searchQuery, showMiniMap, selectedMember?.id]);
+
+  const restoreTreeViewSnapshot = useCallback(
+    (snapshot: ReturnType<typeof captureTreeViewSnapshot>) => {
+      // Never auto-trigger fullscreen if it was false; preserve exact fullscreen state
+      setIsFullscreen(snapshot.isFullscreen);
+      if (typeof document !== 'undefined') {
+        document.body.style.overflow = snapshot.isFullscreen ? 'hidden' : '';
+      }
+
+      // Restore active branch filter (matching by ID or normalized branch name)
+      if (snapshot.selectedBranch) {
+        const latestBranches = useFamilyStore.getState().branches;
+        const exactMatch = latestBranches.find((b) => b.id === snapshot.selectedBranch);
+        const nameMatch =
+          !exactMatch && snapshot.selectedBranchName
+            ? latestBranches.find(
+                (b) => b.name.toLowerCase().trim() === snapshot.selectedBranchName!.toLowerCase().trim()
+              )
+            : null;
+        setSelectedBranch(exactMatch ? exactMatch.id : nameMatch ? nameMatch.id : snapshot.selectedBranch);
+      } else {
+        setSelectedBranch(null);
+      }
+
+      setIsFocusMode(snapshot.isFocusMode);
+      setSearchQuery(snapshot.searchQuery);
+      setShowMiniMap(snapshot.showMiniMap);
+
+      if (snapshot.viewport) {
+        pendingViewportRestoreRef.current = snapshot.viewport;
+        suppressAutoFitRef.current = true;
+        requestAnimationFrame(() => {
+          try {
+            reactFlowInstance?.setViewport?.(snapshot.viewport!, { duration: 0 });
+          } catch {}
+        });
+      }
+    },
+    [reactFlowInstance, setSelectedBranch]
+  );
+
   // Track if fullscreen was active
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1145,16 +1322,30 @@ const FamilyTreeInner: React.FC = () => {
     };
   }, []);
 
-  // Restore fullscreen helper
+  // Restore fullscreen helper (strictly only when immersive fullscreen is already active)
   const restoreFullscreen = useCallback(() => {
+    if (!isFullscreenRef.current) return;
     setIsFullscreen(true);
     if (typeof document !== 'undefined') {
       document.body.style.overflow = 'hidden';
     }
   }, []);
 
-  // Toggle Fullscreen / Application-level Immersive Mode
+  // Toggle Fullscreen / Application-level Immersive Mode while preserving current viewport, zoom, branch filter & layout
   const toggleFullscreen = useCallback(() => {
+    let savedViewport = lastViewportRef.current;
+    try {
+      if (reactFlowInstance?.getViewport) {
+        savedViewport = reactFlowInstance.getViewport();
+        lastViewportRef.current = savedViewport;
+      }
+    } catch {}
+
+    if (savedViewport) {
+      pendingViewportRestoreRef.current = savedViewport;
+      suppressAutoFitRef.current = true;
+    }
+
     if (!isFullscreenRef.current) {
       setIsFullscreen(true);
       if (typeof document !== 'undefined') {
@@ -1166,11 +1357,6 @@ const FamilyTreeInner: React.FC = () => {
           containerRef.current.requestFullscreen?.().catch(() => {});
         }
       } catch {}
-      setTimeout(() => {
-        try {
-          reactFlowInstance?.fitView({ padding: 0.2, duration: 400 });
-        } catch {}
-      }, 100);
     } else {
       setIsFullscreen(false);
       if (typeof document !== 'undefined') {
@@ -1181,11 +1367,16 @@ const FamilyTreeInner: React.FC = () => {
           } catch {}
         }
       }
+    }
+
+    if (savedViewport) {
       setTimeout(() => {
         try {
-          reactFlowInstance?.fitView({ padding: 0.15, duration: 300 });
+          reactFlowInstance?.setViewport?.(savedViewport!, { duration: 0 });
         } catch {}
-      }, 100);
+        pendingViewportRestoreRef.current = null;
+        suppressAutoFitRef.current = false;
+      }, 60);
     }
   }, [reactFlowInstance]);
 
@@ -1252,7 +1443,7 @@ const FamilyTreeInner: React.FC = () => {
     setIsCalculatingKinship(true);
     setKinshipResult(null);
     try {
-      const res = await fetch(
+      const res = await authenticatedFetch(
         `/api/families/${currentFamily.id}/kinship/${activeDrawerMember.id}/${kinshipTargetId}`
       );
       if (res.ok) {
@@ -1346,7 +1537,10 @@ const FamilyTreeInner: React.FC = () => {
         } else {
           famId = available[0].id;
         }
-        await setActiveFamilyId(famId);
+        const currentResolvedId = currentFamily?.id || useFamilyStore.getState().activeFamilyId;
+        if (famId !== currentResolvedId) {
+          await setActiveFamilyId(famId);
+        }
       }
 
       if (!famId) {
@@ -1378,6 +1572,9 @@ const FamilyTreeInner: React.FC = () => {
           houseName: formData.houseName || undefined,
           location: formData.location || undefined,
           profilePhoto: formData.photoUrl || undefined,
+          profilePhotoMediaId: formData.profilePhotoMediaId,
+          profilePhotoFileId: formData.profilePhotoFileId,
+          profilePhotoStorageProvider: formData.profilePhotoStorageProvider,
           generation: 1,
           branchIds: formData.branchId ? [formData.branchId] : [],
           biography: formData.biography ? formData.biography.trim() : undefined,
@@ -1400,14 +1597,20 @@ const FamilyTreeInner: React.FC = () => {
           throw new Error('New member ID was not returned by the server');
         }
 
+        // Snapshot view settings (fullscreen, viewport, branch filter, focus, search) before refreshing tree
+        const viewSnapshot = captureTreeViewSnapshot();
+
         // Invalidate and refresh family tree from database
         await fetchFamilyTree(famId);
 
-        // Select the newly created member in the store
+        // Restore tree view settings without auto-triggering fullscreen or resetting viewport
+        restoreTreeViewSnapshot(viewSnapshot);
+
+        // Select the newly created member only if no explicit selection existed, without changing fullscreen
         const updatedMembers = useFamilyStore.getState().members;
         const createdMember =
           updatedMembers.find((m) => m.id === newMemberId) || updatedMembers[0];
-        if (createdMember) {
+        if (createdMember && !viewSnapshot.selectedMemberId) {
           setSelectedMember(createdMember);
           setDrawerTab('profile');
         }
@@ -1479,6 +1682,9 @@ const FamilyTreeInner: React.FC = () => {
         houseName: formData.houseName || undefined,
         location: formData.location || undefined,
         profilePhoto: formData.photoUrl || undefined,
+        profilePhotoMediaId: formData.profilePhotoMediaId,
+        profilePhotoFileId: formData.profilePhotoFileId,
+        profilePhotoStorageProvider: formData.profilePhotoStorageProvider,
         generation: calculatedGen,
         branchIds: formData.branchId && !formData.branchId.startsWith('branch-')
           ? [formData.branchId]
@@ -1639,8 +1845,14 @@ const FamilyTreeInner: React.FC = () => {
         }
       }
 
+      // Snapshot view settings (fullscreen, viewport, branch filter, focus, search) before refreshing tree
+      const viewSnapshot = captureTreeViewSnapshot();
+
       // Refresh the family tree directly from the database
       await fetchFamilyTree(famId);
+
+      // Restore preserved tree view settings and viewport without altering fullscreen or resetting zoom/branch
+      restoreTreeViewSnapshot(viewSnapshot);
 
       // Open profile drawer for the newly created member without jumping or panning canvas
       const updatedMembers = useFamilyStore.getState().members;
@@ -1985,6 +2197,9 @@ const FamilyTreeInner: React.FC = () => {
           edges={edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onMoveEnd={(_event, viewport) => {
+            lastViewportRef.current = viewport;
+          }}
           nodeTypes={nodeTypes}
           fitView
           minZoom={0.15}
@@ -2138,16 +2353,42 @@ const FamilyTreeInner: React.FC = () => {
                           type="file"
                           accept="image/*"
                           className="hidden"
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const file = e.target.files?.[0];
-                            if (file) {
-                              const reader = new FileReader();
-                              reader.onload = () => {
-                                if (typeof reader.result === 'string') {
-                                  setPhotoUrlInput(reader.result);
-                                }
-                              };
-                              reader.readAsDataURL(file);
+                            if (!file) return;
+                            const famId = activeDrawerMember.familyId || currentFamily?.id || activeFamilyId;
+                            if (!famId) {
+                              toastError('Active family space is required to upload a photo.');
+                              return;
+                            }
+                            try {
+                              setIsSavingPhoto(true);
+                              const formData = new FormData();
+                              formData.append('file', file);
+                              formData.append('purpose', 'PROFILE_PHOTO');
+                              formData.append('memberId', activeDrawerMember.id);
+
+                              const res = await authenticatedFetch(`/api/families/${famId}/media/upload`, {
+                                method: 'POST',
+                                body: formData,
+                              });
+                              const json = await res.json().catch(() => null);
+                              if (!res.ok || !json?.success) {
+                                throw new Error(json?.message || json?.error?.message || 'Failed to upload profile photo');
+                              }
+                              const uploaded = json.data || {};
+                              const stableUrl = uploaded.profilePhotoUrl || `/api/media/${uploaded.mediaId || uploaded.id}/view`;
+                              setPhotoUrlInput(stableUrl);
+                              const viewSnapshot = captureTreeViewSnapshot();
+                              await fetchFamilyTree(famId);
+                              restoreTreeViewSnapshot(viewSnapshot);
+                              setEditingPhotoMemberId(null);
+                              success('Profile photo uploaded to Appwrite Storage');
+                            } catch (err: any) {
+                              toastError(err?.message || 'Failed to upload profile photo');
+                            } finally {
+                              setIsSavingPhoto(false);
+                              e.target.value = '';
                             }
                           }}
                         />
@@ -2915,6 +3156,19 @@ const FamilyTreeInner: React.FC = () => {
             fetchMemories(famId);
           }
         }}
+        onDeleteMedia={async (mediaId, memoryId) => {
+          const ok = await deleteMedia(mediaId, memoryId);
+          const famId = currentFamily?.id || activeFamilyId;
+          if (ok && famId) {
+            fetchMemories(famId);
+          }
+          return ok;
+        }}
+        onDeleteMemory={async (memoryId) => {
+          const famId = currentFamily?.id || activeFamilyId;
+          if (!famId) return false;
+          return archiveMemory(famId, memoryId);
+        }}
       />
 
       {/* Add Relative / Relationship Modal */}
@@ -2939,7 +3193,8 @@ const FamilyTreeInner: React.FC = () => {
         branches={branches}
         isSubmitting={isSubmitting}
         isFullscreen={isFullscreen}
-        onRestoreFullscreen={restoreFullscreen}
+        onRestoreFullscreen={isFullscreen ? restoreFullscreen : undefined}
+        familyId={currentFamily?.id || activeFamilyId || undefined}
       />
 
       {/* Edit Member Profile Modal */}
@@ -2958,7 +3213,8 @@ const FamilyTreeInner: React.FC = () => {
         branches={branches}
         isSubmitting={isUpdatingMember}
         isFullscreen={isFullscreen}
-        onRestoreFullscreen={restoreFullscreen}
+        onRestoreFullscreen={isFullscreen ? restoreFullscreen : undefined}
+        familyId={editModalMember?.familyId || currentFamily?.id || activeFamilyId || undefined}
       />
 
       {/* Dedicated Edit Life Status Modal */}
@@ -3081,10 +3337,12 @@ const FamilyTreeInner: React.FC = () => {
             setIsMemoryUploadModalOpen(false);
             setMemoryUploadMember(null);
           }}
-          onSuccess={() => {
+          onSuccess={async () => {
             const famId = currentFamily?.id || activeFamilyId || (availableFamilies.length > 0 ? availableFamilies[0].id : '');
             if (famId) {
-              fetchFamilyTree(famId);
+              const viewSnapshot = captureTreeViewSnapshot();
+              await fetchFamilyTree(famId);
+              restoreTreeViewSnapshot(viewSnapshot);
               fetchMemories(famId);
             }
           }}

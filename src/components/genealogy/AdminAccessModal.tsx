@@ -4,14 +4,12 @@ import {
   Lock,
   KeyRound,
   ShieldCheck,
-  Eye,
-  EyeOff,
   AlertCircle,
   CheckCircle2,
   Users,
 } from 'lucide-react';
 import { Button } from '../ui/Button.tsx';
-import { Input } from '../ui/Input.tsx';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { authenticatedFetch } from '../../utils/api.ts';
 import { useToastStore } from '../../stores/useToastStore.ts';
 
@@ -32,15 +30,10 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
 
   // Form states
   const [currentPassword, setCurrentPassword] = useState('');
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-
   const [adminPassword, setAdminPassword] = useState('');
   const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
-  const [showAdminPassword, setShowAdminPassword] = useState(false);
-
   const [viewerPassword, setViewerPassword] = useState('');
   const [confirmViewerPassword, setConfirmViewerPassword] = useState('');
-  const [showViewerPassword, setShowViewerPassword] = useState(false);
 
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
@@ -48,13 +41,10 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setCurrentPassword('');
-      setShowCurrentPassword(false);
       setAdminPassword('');
       setConfirmAdminPassword('');
-      setShowAdminPassword(false);
       setViewerPassword('');
       setConfirmViewerPassword('');
-      setShowViewerPassword(false);
       setFormError(null);
       setFormSuccess(null);
     }
@@ -193,9 +183,8 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Current Password Verification */}
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <Input
+              <PasswordInput
                 label="Current Password *"
-                type={showCurrentPassword ? 'text' : 'password'}
                 value={currentPassword}
                 onChange={(e) => {
                   setCurrentPassword(e.target.value);
@@ -203,16 +192,9 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
                 }}
                 placeholder="Enter current password"
                 leftIcon={<Lock className="w-3.5 h-3.5 text-slate-400" />}
-                rightIcon={
-                  <button
-                    type="button"
-                    onClick={() => setShowCurrentPassword((p) => !p)}
-                    className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                    title={showCurrentPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                }
+                resetKey={isOpen}
+                showLabel="Show current password"
+                hideLabel="Hide current password"
                 required
               />
             </div>
@@ -225,30 +207,24 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input
+                <PasswordInput
                   label="New Admin Password"
-                  type={showAdminPassword ? 'text' : 'password'}
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
                   placeholder="Min 4 characters"
-                  rightIcon={
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPassword((p) => !p)}
-                      className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                      title={showAdminPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  }
+                  resetKey={isOpen}
+                  showLabel="Show new admin password"
+                  hideLabel="Hide new admin password"
                 />
 
-                <Input
+                <PasswordInput
                   label="Confirm Admin Password"
-                  type={showAdminPassword ? 'text' : 'password'}
                   value={confirmAdminPassword}
                   onChange={(e) => setConfirmAdminPassword(e.target.value)}
                   placeholder="Confirm password"
+                  resetKey={isOpen}
+                  showLabel="Show confirm admin password"
+                  hideLabel="Hide confirm admin password"
                 />
               </div>
             </div>
@@ -261,30 +237,24 @@ export const AdminAccessModal: React.FC<AdminAccessModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input
+                <PasswordInput
                   label="New Viewer Password"
-                  type={showViewerPassword ? 'text' : 'password'}
                   value={viewerPassword}
                   onChange={(e) => setViewerPassword(e.target.value)}
                   placeholder="Min 4 characters"
-                  rightIcon={
-                    <button
-                      type="button"
-                      onClick={() => setShowViewerPassword((p) => !p)}
-                      className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                      title={showViewerPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showViewerPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  }
+                  resetKey={isOpen}
+                  showLabel="Show new viewer password"
+                  hideLabel="Hide new viewer password"
                 />
 
-                <Input
+                <PasswordInput
                   label="Confirm Viewer Password"
-                  type={showViewerPassword ? 'text' : 'password'}
                   value={confirmViewerPassword}
                   onChange={(e) => setConfirmViewerPassword(e.target.value)}
                   placeholder="Confirm password"
+                  resetKey={isOpen}
+                  showLabel="Show confirm viewer password"
+                  hideLabel="Hide confirm viewer password"
                 />
               </div>
             </div>

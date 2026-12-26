@@ -26,6 +26,9 @@ export interface FamilyMember {
   nickname?: string;
   gender: Gender;
   profilePhoto?: string;
+  profilePhotoMediaId?: string;
+  profilePhotoFileId?: string;
+  profilePhotoStorageProvider?: 'appwrite' | 'base64' | 'external' | 'local';
   avatar?: string;
   avatarUrl?: string;
   profileImageUrl?: string;
@@ -120,7 +123,12 @@ export interface MediaAsset {
   duration?: number;
   thumbnailUrl?: string;
   streamUrl?: string;
+  viewUrl?: string;
+  downloadUrl?: string;
   url?: string;
+  storageProvider?: 'appwrite' | 'local' | 's3' | 'external';
+  appwriteFileId?: string;
+  appwriteBucketId?: string;
   processingStatus: 'UPLOADED' | 'PROCESSING' | 'READY' | 'FAILED';
   visibility: MemoryVisibility;
   createdAt: string;

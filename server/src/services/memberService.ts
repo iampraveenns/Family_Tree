@@ -11,6 +11,7 @@ import { Memory } from '../models/Memory.ts';
 import { FamilyEvent } from '../models/FamilyEvent.ts';
 import { FamilyMembership } from '../models/FamilyMembership.ts';
 import { FamilyInvitation } from '../models/FamilyInvitation.ts';
+import { Media } from '../models/Media.ts';
 import { userRepository } from '../repositories/userRepository.ts';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.ts';
 import { AuditAction, ErrorCode, Role, DEFAULT_ROLE_PERMISSIONS, BranchVisibility, normalizeRole } from '../constants/index.ts';
@@ -49,19 +50,16 @@ export class MemberService {
 
       // 1. If it's a valid 24-character ObjectId
       if (Types.ObjectId.isValid(bIdStr)) {
-        try {
-          const branch = await branchRepository.findByFamilyAndId(familyId, bIdStr);
-          if (branch) {
-            const oidStr = branch._id.toString();
-            if (!seen.has(oidStr)) {
-              seen.add(oidStr);
-              resolvedOids.push(branch._id);
-            }
-            continue;
-          }
-        } catch {
-          // Gracefully continue to slug or name lookup
+        const branch = await branchRepository.findByFamilyAndId(familyId, bIdStr);
+        if (!branch) {
+          throw new ValidationError(`Branch ${bIdStr} does not belong to family ${familyId}`);
         }
+        const oidStr = branch._id.toString();
+        if (!seen.has(oidStr)) {
+          seen.add(oidStr);
+          resolvedOids.push(branch._id);
+        }
+        continue;
       }
 
       // 2. If it's a slug or branch name (e.g. 'branch-aaa-a-branch' or 'Aaa A Branch')
@@ -199,6 +197,38 @@ export class MemberService {
         : '';
     }
 
+    let linkedProfileMediaId: Types.ObjectId | null = null;
+    if ((data as any).profilePhotoMediaId) {
+      const rawMediaId = String((data as any).profilePhotoMediaId).trim();
+      if (!Types.ObjectId.isValid(rawMediaId)) {
+        throw new ValidationError('Invalid profilePhotoMediaId format');
+      }
+      const mediaDoc = await Media.findById(rawMediaId);
+      if (!mediaDoc) {
+        throw new ValidationError('Referenced profile photo media record does not exist');
+      }
+      if (mediaDoc.familyId.toString() !== familyId) {
+        throw new ForbiddenError('Cannot attach a profile photo belonging to another family');
+      }
+      linkedProfileMediaId = mediaDoc._id;
+      data.profilePhotoMediaId = mediaDoc._id;
+      data.profilePhotoFileId = mediaDoc.appwriteFileId || (data as any).profilePhotoFileId || '';
+      const mappedProvider =
+        mediaDoc.storageProvider === 'appwrite' ||
+        mediaDoc.storageProvider === 'local' ||
+        mediaDoc.storageProvider === 'external'
+          ? mediaDoc.storageProvider
+          : 'appwrite';
+      data.profilePhotoStorageProvider = mappedProvider;
+      if (!data.profilePhoto) {
+        data.profilePhoto = `/api/media/${mediaDoc._id.toString()}/view`;
+      }
+    } else if (data.profilePhoto && data.profilePhoto.startsWith('data:image/')) {
+      data.profilePhotoStorageProvider = 'base64';
+    } else if (data.profilePhoto && /^https?:\/\//i.test(data.profilePhoto)) {
+      data.profilePhotoStorageProvider = 'external';
+    }
+
     // 2. Validate and resolve branch references if provided
     if (data.branchIds && data.branchIds.length > 0) {
       data.branchIds = (await this.resolveAndValidateBranchIds(familyId, data.branchIds, undefined, context)) as any;
@@ -239,6 +269,10 @@ export class MemberService {
       displayName,
       createdBy: context?.userId || 'system',
     });
+
+    if (linkedProfileMediaId) {
+      await Media.findByIdAndUpdate(linkedProfileMediaId, { $set: { memberId: member._id } });
+    }
 
     // 5. Ensure the linked registered user is recorded in family memberships and linked directly
     if (data.linkedUserId) {
@@ -503,6 +537,44 @@ export class MemberService {
         : '';
     }
 
+    let updatedProfileMediaId: Types.ObjectId | null = null;
+    if ((data as any).profilePhotoMediaId) {
+      const rawMediaId = String((data as any).profilePhotoMediaId).trim();
+      if (!Types.ObjectId.isValid(rawMediaId)) {
+        throw new ValidationError('Invalid profilePhotoMediaId format');
+      }
+      const mediaDoc = await Media.findById(rawMediaId);
+      if (!mediaDoc) {
+        throw new ValidationError('Referenced profile photo media record does not exist');
+      }
+      if (mediaDoc.familyId.toString() !== effectiveFamilyId) {
+        throw new ForbiddenError('Cannot attach a profile photo belonging to another family');
+      }
+      updatedProfileMediaId = mediaDoc._id;
+      data.profilePhotoMediaId = mediaDoc._id;
+      data.profilePhotoFileId = mediaDoc.appwriteFileId || (data as any).profilePhotoFileId || '';
+      const mappedProvider =
+        mediaDoc.storageProvider === 'appwrite' ||
+        mediaDoc.storageProvider === 'local' ||
+        mediaDoc.storageProvider === 'external'
+          ? mediaDoc.storageProvider
+          : 'appwrite';
+      data.profilePhotoStorageProvider = mappedProvider;
+      if (!data.profilePhoto) {
+        data.profilePhoto = `/api/media/${mediaDoc._id.toString()}/view`;
+      }
+    } else if (data.profilePhoto && data.profilePhoto.startsWith('data:image/')) {
+      data.profilePhotoStorageProvider = 'base64';
+    } else if (data.profilePhoto && /^https?:\/\//i.test(data.profilePhoto)) {
+      data.profilePhotoStorageProvider = 'external';
+      data.profilePhotoMediaId = null;
+      data.profilePhotoFileId = '';
+    } else if (data.profilePhoto === '') {
+      data.profilePhotoMediaId = null;
+      data.profilePhotoFileId = '';
+      data.profilePhotoStorageProvider = undefined;
+    }
+
     // Recompute displayName if first or last name changed and displayName wasn't explicitly provided
     if ((data.firstName || data.lastName) && !data.displayName) {
       const fn = (data.firstName ?? existing.firstName).trim();
@@ -513,6 +585,10 @@ export class MemberService {
     const updated = await memberRepository.update(memberId, data);
     if (!updated) {
       throw new NotFoundError('Member not found for update', ErrorCode.MEMBER_NOT_FOUND);
+    }
+
+    if (updatedProfileMediaId) {
+      await Media.findByIdAndUpdate(updatedProfileMediaId, { $set: { memberId: updated._id } });
     }
 
     const { profilePhoto: submittedProfilePhoto, ...restAuditData } = data as Record<string, unknown>;

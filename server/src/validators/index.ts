@@ -109,7 +109,14 @@ export const createMemberSchema = z.object({
   displayName: z.string().max(100).optional(),
   nickname: z.string().max(80).optional(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNKNOWN']).default('UNKNOWN'),
-  profilePhoto: z.string().optional().nullable(),
+  profilePhoto: z
+    .string()
+    .refine((val) => !/^\s*(javascript|vbscript):/i.test(val), 'Invalid profile photo URL scheme')
+    .optional()
+    .nullable(),
+  profilePhotoMediaId: z.string().optional().nullable(),
+  profilePhotoFileId: z.string().max(128).optional().nullable(),
+  profilePhotoStorageProvider: z.enum(['appwrite', 'base64', 'external', 'local']).optional().nullable(),
   dateOfBirth: z.string().min(1, 'Date of birth is required').max(30),
   dateOfDeath: z.string().max(30).optional(),
   isLiving: z.boolean().default(true),
@@ -142,7 +149,14 @@ export const updateMemberSchema = z.object({
   displayName: z.string().max(100).optional(),
   nickname: z.string().max(80).optional(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNKNOWN']).optional(),
-  profilePhoto: z.string().optional().nullable(),
+  profilePhoto: z
+    .string()
+    .refine((val) => !/^\s*(javascript|vbscript):/i.test(val), 'Invalid profile photo URL scheme')
+    .optional()
+    .nullable(),
+  profilePhotoMediaId: z.string().optional().nullable(),
+  profilePhotoFileId: z.string().max(128).optional().nullable(),
+  profilePhotoStorageProvider: z.enum(['appwrite', 'base64', 'external', 'local']).optional().nullable(),
   dateOfBirth: z.string().min(1, 'Date of birth is required').max(30).optional(),
   dateOfDeath: z.string().max(30).optional().nullable(),
   isLiving: z.boolean().optional(),
