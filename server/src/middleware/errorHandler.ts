@@ -3,6 +3,8 @@ import { AppError } from '../utils/errors.ts';
 import { sendError } from '../utils/apiResponse.ts';
 import { ErrorCode } from '../constants/index.ts';
 import { logger } from '../utils/logger.ts';
+import { sanitizeUrlForLogs } from './requestLogger.ts';
+import { redactMongoUris } from '../config/database.ts';
 
 export const errorHandler = (
   err: Error | AppError,
@@ -11,21 +13,23 @@ export const errorHandler = (
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   next: NextFunction
 ): void => {
+  const sanitizedPath = sanitizeUrlForLogs(req.originalUrl || '');
+
   if (err instanceof AppError) {
     if (err.statusCode >= 500) {
       logger.error({
         code: err.code,
-        message: err.message,
+        message: redactMongoUris(err.message),
         statusCode: err.statusCode,
         details: err.details,
-        path: req.originalUrl,
+        path: sanitizedPath,
       }, 'Operational server error handled');
     } else {
       logger.info({
         code: err.code,
-        message: err.message,
+        message: redactMongoUris(err.message),
         statusCode: err.statusCode,
-        path: req.originalUrl,
+        path: sanitizedPath,
       }, 'Client error response sent');
     }
 
@@ -61,9 +65,9 @@ export const errorHandler = (
 
   // Unhandled internal server error
   logger.error({
-    err: err.message,
+    err: redactMongoUris(err.message || ''),
     stack: process.env.NODE_ENV === 'production' ? undefined : err.stack,
-    path: req.originalUrl,
+    path: sanitizedPath,
   }, 'Unhandled exception occurred');
 
   sendError(

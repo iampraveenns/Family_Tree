@@ -2,21 +2,45 @@ import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { logger } from '../utils/logger.ts';
 
+const SENSITIVE_QUERY_PARAMS = new Set([
+  'token',
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'key',
+  'api_key',
+  'apikey',
+  'secret',
+  'client_secret',
+  'password',
+  'passwd',
+  'authorization',
+  'auth',
+  'jwt',
+  'code',
+  'sig',
+  'signature',
+]);
+
 /**
- * Strips sensitive tokens or secrets from query strings for logging.
+ * Strips sensitive tokens, keys, secrets, passwords, or auth values from query strings for logging.
  */
-function sanitizeUrlForLogs(rawUrl: string): string {
+export function sanitizeUrlForLogs(rawUrl: string): string {
   try {
     const urlObj = new URL(rawUrl, 'http://localhost');
-    if (urlObj.searchParams.has('token')) {
-      urlObj.searchParams.set('token', '[REDACTED]');
+    let changed = false;
+    for (const key of Array.from(urlObj.searchParams.keys())) {
+      if (SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())) {
+        urlObj.searchParams.set(key, '[REDACTED]');
+        changed = true;
+      }
     }
-    if (urlObj.searchParams.has('password')) {
-      urlObj.searchParams.set('password', '[REDACTED]');
-    }
-    return urlObj.pathname + (urlObj.search ? urlObj.search : '');
+    return changed ? urlObj.pathname + (urlObj.search ? urlObj.search : '') : rawUrl;
   } catch {
-    return rawUrl.replace(/([?&](token|password)=)[^&]+/gi, '$1[REDACTED]');
+    return rawUrl.replace(
+      /([?&](token|access_token|refresh_token|id_token|key|api_key|apikey|secret|client_secret|password|passwd|authorization|auth|jwt|code|sig|signature)=)[^&]+/gi,
+      '$1[REDACTED]'
+    );
   }
 }
 

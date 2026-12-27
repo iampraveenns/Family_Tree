@@ -8,7 +8,7 @@ import { createApp } from './server/src/app.ts';
 import { database } from './server/src/config/database.ts';
 import { logger } from './server/src/utils/logger.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 async function probeSocket(host: string, port: number, useTls: boolean, timeoutMs = 2500): Promise<boolean> {
   return new Promise((resolve) => {
