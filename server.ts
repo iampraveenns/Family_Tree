@@ -71,9 +71,9 @@ async function initializeDatabaseState(): Promise<void> {
     logger.info({ demoErr }, 'Three-tier initialization note');
   }
 
-  // Run memory type migration for legacy or removed categories
+  // Run idempotent memory type migration hook (non-exiting, keeps MongoDB connected)
   try {
-    const { runMemoryTypeMigration } = await import('./server/src/scripts/migrateMemoryTypes.ts');
+    const { runMemoryTypeMigration } = await import('./server/src/services/memoryTypeMigration.ts');
     await runMemoryTypeMigration();
   } catch (migErr) {
     logger.warn({ migErr }, 'Memory type migration encountered an issue, proceeding...');

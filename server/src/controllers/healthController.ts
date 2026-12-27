@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Request, Response } from 'express';
 import { database } from '../config/database.ts';
-import { config, getAppwriteDiagnostics, getJwtSecretSource, MIN_PRODUCTION_JWT_SECRET_LENGTH } from '../config/index.ts';
+import { config, getJwtSecretSource, MIN_PRODUCTION_JWT_SECRET_LENGTH, resolveStorageProviderConfig } from '../config/index.ts';
 
 function checkDirectoryWritable(dirPath: string): boolean {
   try {
@@ -28,38 +28,16 @@ export const getHealth = (req: Request, res: Response) => {
     typeof config.JWT_SECRET === 'string' &&
     config.JWT_SECRET.trim().length >= MIN_PRODUCTION_JWT_SECRET_LENGTH;
 
-  const storageProvider = config.STORAGE_PROVIDER;
   const storageDir = config.STORAGE_DIR || 'uploads';
   const directoryWritable = checkDirectoryWritable(storageDir);
 
-  const appwriteDiag = getAppwriteDiagnostics(process.env);
-
-  const s3MissingVars = [
-    ...(!(process.env.STORAGE_BUCKET || '').trim() ? ['STORAGE_BUCKET'] : []),
-    ...(!(process.env.STORAGE_ACCESS_KEY || '').trim() ? ['STORAGE_ACCESS_KEY'] : []),
-    ...(!(process.env.STORAGE_SECRET_KEY || '').trim() ? ['STORAGE_SECRET_KEY'] : []),
-  ];
-  const s3Configured = s3MissingVars.length === 0;
-
-  const cloudinaryMissingVars = [
-    ...(!(process.env.CLOUDINARY_CLOUD_NAME || '').trim() ? ['CLOUDINARY_CLOUD_NAME'] : []),
-    ...(!(process.env.CLOUDINARY_API_KEY || '').trim() ? ['CLOUDINARY_API_KEY'] : []),
-    ...(!(process.env.CLOUDINARY_API_SECRET || '').trim() ? ['CLOUDINARY_API_SECRET'] : []),
-  ];
-  const cloudinaryConfigured = cloudinaryMissingVars.length === 0;
-
-  let storageValid = directoryWritable;
-  let activeStorageDriver: 'appwrite' | 'local' | 's3' | 'cloudinary' | 'unconfigured' = 'local';
-  if (storageProvider === 'appwrite') {
-    storageValid = appwriteDiag.configured;
-    activeStorageDriver = appwriteDiag.configured ? 'appwrite' : 'unconfigured';
-  } else if (storageProvider === 's3') {
-    storageValid = s3Configured;
-    activeStorageDriver = s3Configured ? 's3' : 'local';
-  } else if (storageProvider === 'cloudinary') {
-    storageValid = cloudinaryConfigured;
-    activeStorageDriver = cloudinaryConfigured ? 'cloudinary' : 'local';
-  }
+  const storageConfig = resolveStorageProviderConfig(process.env, config.STORAGE_PROVIDER);
+  const storageProvider = storageConfig.provider;
+  const activeStorageDriver = storageConfig.activeDriver;
+  const storageValid =
+    activeStorageDriver === 'local' && !storageConfig.fallbackActive
+      ? directoryWritable
+      : storageConfig.configured;
 
   let mongoMode: 'atlas' | 'external' | 'in-memory-fallback' | 'in-memory' | 'disconnected' = 'disconnected';
   if (dbStatus.isConnected) {
@@ -112,15 +90,19 @@ export const getHealth = (req: Request, res: Response) => {
         provider: storageProvider,
         activeDriver: activeStorageDriver,
         valid: storageValid,
-        appwriteConfigured: appwriteDiag.configured,
-        appwriteEndpointValid: appwriteDiag.endpointValid,
-        appwriteMissingVars: appwriteDiag.missingVars,
+        fallbackActive: storageConfig.fallbackActive,
+        diagnostic: storageConfig.diagnostic,
+        appwriteConfigured: storageConfig.appwrite.configured,
+        appwriteEndpointValid: storageConfig.appwrite.endpointValid,
+        appwriteEndpointHasPlaceholder: storageConfig.appwrite.endpointHasPlaceholder,
+        appwriteBucketConfigured: storageConfig.appwrite.bucketConfigured,
+        appwriteMissingVars: storageConfig.appwrite.missingVars,
         directory: storageDir,
         directoryWritable,
-        s3Configured,
-        s3MissingVars,
-        cloudinaryConfigured,
-        cloudinaryMissingVars,
+        s3Configured: storageConfig.s3.configured,
+        s3MissingVars: storageConfig.s3.missingVars,
+        cloudinaryConfigured: storageConfig.cloudinary.configured,
+        cloudinaryMissingVars: storageConfig.cloudinary.missingVars,
       },
     },
   });

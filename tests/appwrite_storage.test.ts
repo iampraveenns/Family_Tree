@@ -461,4 +461,90 @@ describe('Appwrite Cloud Storage Integration', () => {
       expect(content).not.toContain('APPWRITE_API_KEY');
     }
   });
+
+  it('aligns MediaStorageService driver selection and /api/health diagnostics for STORAGE_PROVIDER', async () => {
+    const saved = {
+      STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+      APPWRITE_ENDPOINT: process.env.APPWRITE_ENDPOINT,
+      APPWRITE_PROJECT_ID: process.env.APPWRITE_PROJECT_ID,
+      APPWRITE_BUCKET_ID: process.env.APPWRITE_BUCKET_ID,
+      APPWRITE_API_KEY: process.env.APPWRITE_API_KEY,
+      STORAGE_BUCKET: process.env.STORAGE_BUCKET,
+      STORAGE_ACCESS_KEY: process.env.STORAGE_ACCESS_KEY,
+      STORAGE_SECRET_KEY: process.env.STORAGE_SECRET_KEY,
+    };
+
+    try {
+      resetMediaStorageService();
+
+      // 1. Valid Appwrite configuration (including uppercase/whitespace) selects Appwrite driver
+      process.env.STORAGE_PROVIDER = ' APPWRITE ';
+      process.env.APPWRITE_ENDPOINT = 'https://cloud.appwrite.io/v1';
+      process.env.APPWRITE_PROJECT_ID = 'proj-test-123';
+      process.env.APPWRITE_BUCKET_ID = 'bucket-test-456';
+      process.env.APPWRITE_API_KEY = 'secret-appwrite-key-never-leak';
+
+      const appwriteSvc = getMediaStorageService();
+      expect(appwriteSvc.provider).toBe('appwrite');
+
+      const appwriteHealth = await request(app).get('/api/health');
+      expect(appwriteHealth.status).toBe(200);
+      expect(appwriteHealth.body.services.storage.provider).toBe('appwrite');
+      expect(appwriteHealth.body.services.storage.activeDriver).toBe('appwrite');
+      expect(appwriteHealth.body.services.storage.valid).toBe(true);
+      expect(appwriteHealth.body.services.storage.fallbackActive).toBe(false);
+      expect(appwriteHealth.body.services.storage.diagnostic).toBeNull();
+      expect(JSON.stringify(appwriteHealth.body)).not.toContain('secret-appwrite-key-never-leak');
+
+      // 2. Incomplete Appwrite configuration refuses silent local fallback and exposes non-secret diagnostics
+      process.env.APPWRITE_ENDPOINT = 'https://<REGION>.cloud.appwrite.io/v1';
+      delete process.env.APPWRITE_API_KEY;
+      resetMediaStorageService();
+
+      const unconfAppwriteSvc = getMediaStorageService();
+      expect(unconfAppwriteSvc.provider).toBe('appwrite');
+
+      const unconfHealth = await request(app).get('/api/health');
+      expect(unconfHealth.body.services.storage.provider).toBe('appwrite');
+      expect(unconfHealth.body.services.storage.activeDriver).toBe('unconfigured');
+      expect(unconfHealth.body.services.storage.valid).toBe(false);
+      expect(unconfHealth.body.services.storage.fallbackActive).toBe(false);
+      expect(unconfHealth.body.services.storage.appwriteEndpointHasPlaceholder).toBe(true);
+      expect(unconfHealth.body.services.storage.appwriteMissingVars).toContain('APPWRITE_API_KEY');
+      expect(unconfHealth.body.services.storage.diagnostic).toMatch(/Local fallback is disabled/i);
+
+      // 3. Incomplete S3 falls back to local in BOTH MediaStorageService and /api/health
+      process.env.STORAGE_PROVIDER = 's3';
+      delete process.env.STORAGE_BUCKET;
+      delete process.env.STORAGE_ACCESS_KEY;
+      delete process.env.STORAGE_SECRET_KEY;
+      resetMediaStorageService();
+
+      expect(getMediaStorageService().provider).toBe('local');
+      const s3Health = await request(app).get('/api/health');
+      expect(s3Health.body.services.storage.provider).toBe('s3');
+      expect(s3Health.body.services.storage.activeDriver).toBe('local');
+      expect(s3Health.body.services.storage.valid).toBe(false);
+      expect(s3Health.body.services.storage.fallbackActive).toBe(true);
+      expect(s3Health.body.services.storage.diagnostic).toMatch(/S3 storage requested/i);
+
+      // 4. Unimplemented Cloudinary falls back to local in BOTH MediaStorageService and /api/health
+      process.env.STORAGE_PROVIDER = 'cloudinary';
+      resetMediaStorageService();
+
+      expect(getMediaStorageService().provider).toBe('local');
+      const cloudHealth = await request(app).get('/api/health');
+      expect(cloudHealth.body.services.storage.provider).toBe('cloudinary');
+      expect(cloudHealth.body.services.storage.activeDriver).toBe('local');
+      expect(cloudHealth.body.services.storage.valid).toBe(false);
+      expect(cloudHealth.body.services.storage.fallbackActive).toBe(true);
+      expect(cloudHealth.body.services.storage.diagnostic).toMatch(/Cloudinary storage/i);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      resetMediaStorageService();
+    }
+  });
 });

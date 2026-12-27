@@ -90,7 +90,10 @@ const envSchema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
-  STORAGE_PROVIDER: z.enum(['appwrite', 'local', 's3', 'cloudinary']).default('appwrite'),
+  STORAGE_PROVIDER: z.preprocess(
+    (val) => (typeof val === 'string' ? val.trim().toLowerCase() || undefined : val),
+    z.enum(['appwrite', 'local', 's3', 'cloudinary']).default('appwrite')
+  ),
   STORAGE_DIR: z.string().default('uploads'),
   STORAGE_ENDPOINT: z.string().optional(),
   STORAGE_BUCKET: z.string().optional(),
@@ -140,6 +143,167 @@ export function getAppwriteDiagnostics(rawEnv: Record<string, string | undefined
 
 export function isAppwriteConfigured(rawEnv: Record<string, string | undefined> = process.env): boolean {
   return getAppwriteDiagnostics(rawEnv).configured;
+}
+
+export type StorageProviderName = 'appwrite' | 'local' | 's3' | 'cloudinary';
+export type ActiveStorageDriver = 'appwrite' | 'local' | 's3' | 'cloudinary' | 'unconfigured';
+
+export interface StorageProviderResolution {
+  provider: StorageProviderName;
+  activeDriver: ActiveStorageDriver;
+  configured: boolean;
+  fallbackActive: boolean;
+  diagnostic: string | null;
+  appwrite: ReturnType<typeof getAppwriteDiagnostics>;
+  s3: {
+    configured: boolean;
+    missingVars: string[];
+  };
+  cloudinary: {
+    configured: boolean;
+    missingVars: string[];
+  };
+}
+
+/**
+ * Single source of truth for resolving STORAGE_PROVIDER selection and non-secret diagnostics.
+ * Ensures MediaStorageService and /api/health report and select the exact same active driver.
+ */
+export function resolveStorageProviderConfig(
+  rawEnv: Record<string, string | undefined> = process.env,
+  defaultProvider: StorageProviderName = 'appwrite'
+): StorageProviderResolution {
+  const rawRequested = (rawEnv.STORAGE_PROVIDER || defaultProvider).trim().toLowerCase();
+  const validProviders: StorageProviderName[] = ['appwrite', 'local', 's3', 'cloudinary'];
+  const isKnownProvider = validProviders.includes(rawRequested as StorageProviderName);
+  const provider: StorageProviderName = isKnownProvider
+    ? (rawRequested as StorageProviderName)
+    : defaultProvider;
+
+  const appwrite = getAppwriteDiagnostics(rawEnv);
+
+  const s3MissingVars = [
+    ...(!(rawEnv.STORAGE_BUCKET || '').trim() ? ['STORAGE_BUCKET'] : []),
+    ...(!(rawEnv.STORAGE_ACCESS_KEY || '').trim() ? ['STORAGE_ACCESS_KEY'] : []),
+    ...(!(rawEnv.STORAGE_SECRET_KEY || '').trim() ? ['STORAGE_SECRET_KEY'] : []),
+  ];
+  const s3 = {
+    configured: s3MissingVars.length === 0,
+    missingVars: s3MissingVars,
+  };
+
+  const cloudinaryMissingVars = [
+    ...(!(rawEnv.CLOUDINARY_CLOUD_NAME || '').trim() ? ['CLOUDINARY_CLOUD_NAME'] : []),
+    ...(!(rawEnv.CLOUDINARY_API_KEY || '').trim() ? ['CLOUDINARY_API_KEY'] : []),
+    ...(!(rawEnv.CLOUDINARY_API_SECRET || '').trim() ? ['CLOUDINARY_API_SECRET'] : []),
+  ];
+  const cloudinary = {
+    configured: cloudinaryMissingVars.length === 0,
+    missingVars: cloudinaryMissingVars,
+  };
+
+  if (!isKnownProvider) {
+    return {
+      provider,
+      activeDriver: 'local',
+      configured: false,
+      fallbackActive: true,
+      diagnostic: `Unknown STORAGE_PROVIDER '${rawRequested}'; falling back to local storage.`,
+      appwrite,
+      s3,
+      cloudinary,
+    };
+  }
+
+  if (provider === 'appwrite') {
+    if (appwrite.configured) {
+      return {
+        provider,
+        activeDriver: 'appwrite',
+        configured: true,
+        fallbackActive: false,
+        diagnostic: null,
+        appwrite,
+        s3,
+        cloudinary,
+      };
+    }
+
+    const reasons: string[] = [];
+    if (appwrite.missingVars.length > 0) {
+      reasons.push(`missing ${appwrite.missingVars.join(', ')}`);
+    }
+    if (!appwrite.endpointValid) {
+      reasons.push(
+        appwrite.endpointHasPlaceholder
+          ? 'APPWRITE_ENDPOINT still contains a placeholder region (<REGION>)'
+          : 'APPWRITE_ENDPOINT must be a valid http(s) URL'
+      );
+    }
+
+    return {
+      provider,
+      activeDriver: 'unconfigured',
+      configured: false,
+      fallbackActive: false,
+      diagnostic: `Appwrite storage requested but not fully configured (${reasons.join('; ')}). Local fallback is disabled for Appwrite mode.`,
+      appwrite,
+      s3,
+      cloudinary,
+    };
+  }
+
+  if (provider === 's3') {
+    if (s3.configured) {
+      return {
+        provider,
+        activeDriver: 's3',
+        configured: true,
+        fallbackActive: false,
+        diagnostic: null,
+        appwrite,
+        s3,
+        cloudinary,
+      };
+    }
+
+    return {
+      provider,
+      activeDriver: 'local',
+      configured: false,
+      fallbackActive: true,
+      diagnostic: `S3 storage requested but missing ${s3.missingVars.join(', ')}; falling back to local storage.`,
+      appwrite,
+      s3,
+      cloudinary,
+    };
+  }
+
+  if (provider === 'cloudinary') {
+    return {
+      provider,
+      activeDriver: 'local',
+      configured: false,
+      fallbackActive: true,
+      diagnostic: cloudinary.configured
+        ? 'Cloudinary storage driver is not implemented in this runtime; falling back to local storage.'
+        : `Cloudinary storage requested (missing ${cloudinary.missingVars.join(', ')}) and driver is not implemented; falling back to local storage.`,
+      appwrite,
+      s3,
+      cloudinary,
+    };
+  }
+
+  return {
+    provider: 'local',
+    activeDriver: 'local',
+    configured: true,
+    fallbackActive: false,
+    diagnostic: null,
+    appwrite,
+    s3,
+    cloudinary,
+  };
 }
 
 export function getJwtSecretSource(rawEnv: Record<string, string | undefined> = process.env): 'env' | 'dev-file' | 'ephemeral' {

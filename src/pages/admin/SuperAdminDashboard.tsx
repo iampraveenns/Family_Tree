@@ -262,8 +262,8 @@ export const SuperAdminDashboard: React.FC = () => {
         throw new Error(json.error?.message || json.message || 'Failed to update credentials');
       }
 
-      setSettingsSuccess('Master Admin credentials updated successfully and persisted in SQL database.');
-      success('Master Admin credentials updated successfully in SQL database.', 'Credentials Saved');
+      setSettingsSuccess('Master Admin credentials updated successfully and persisted in MongoDB.');
+      success('Master Admin credentials updated successfully in MongoDB.', 'Credentials Saved');
 
       setTimeout(() => {
         setIsSettingsModalOpen(false);
@@ -420,9 +420,9 @@ export const SuperAdminDashboard: React.FC = () => {
         );
 
         setFormSuccess(
-          `Customer "${updatedRecord.customer_name}" (${updatedRecord.customer_id}) updated successfully in SQL database.`
+          `Customer "${updatedRecord.customer_name}" (${updatedRecord.customer_id}) updated successfully in MongoDB.`
         );
-        success('Customer record updated in SQL database.');
+        success('Customer record updated in MongoDB.');
 
         // Retain updated values in the form until "+ New" is clicked
         hasInitializedIdsRef.current = true;
@@ -462,9 +462,9 @@ export const SuperAdminDashboard: React.FC = () => {
         setCustomers((prev) => [newRecord, ...prev]);
 
         setFormSuccess(
-          `Customer "${newRecord.customer_name}" and Family Tree "${newRecord.family_tree_name}" registered successfully into SQL database with Admin Code ${newRecord.admin_code || adminCode} and Viewer Code ${newRecord.viewer_login_code}!`
+          `Customer "${newRecord.customer_name}" and Family Tree "${newRecord.family_tree_name}" registered successfully into MongoDB with Admin Code ${newRecord.admin_code || adminCode} and Viewer Code ${newRecord.viewer_login_code}!`
         );
-        success('Customer record inserted into SQL database.');
+        success('Customer record inserted into MongoDB.');
 
         // Retain last added customer values in the form fields until "+ New" is clicked
         hasInitializedIdsRef.current = true;
@@ -487,7 +487,7 @@ export const SuperAdminDashboard: React.FC = () => {
   };
 
   const handleDeleteCustomer = async (id: string, name: string) => {
-    if (!window.confirm(`Are you sure you want to delete customer ${id} (${name}) from the SQL database?`)) {
+    if (!window.confirm(`Are you sure you want to delete customer ${id} (${name}) from MongoDB?`)) {
       return;
     }
 
@@ -512,7 +512,7 @@ export const SuperAdminDashboard: React.FC = () => {
           setAdminPassword('');
           setViewerPassword('');
         }
-        success(`Customer ${id} removed from SQL database.`);
+        success(`Customer ${id} removed from MongoDB.`);
       } else {
         toastError(json.error?.message || 'Failed to delete customer record.');
       }
@@ -562,10 +562,10 @@ export const SuperAdminDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {/* SQL Database Status Pill */}
+            {/* MongoDB Database Status Pill */}
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 shadow-2xs font-bold">
               <Database className="w-3.5 h-3.5 text-emerald-600" />
-              <span>SQL Database: Connected (customers_family_trees)</span>
+              <span>MongoDB: Connected (customer_tenants)</span>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             </div>
 
@@ -648,8 +648,8 @@ export const SuperAdminDashboard: React.FC = () => {
                     </h2>
                     <p className="text-[11px] text-slate-600 font-medium">
                       {editingCustomerId
-                        ? 'Update existing SQL record or click "+ New" for next sequential entry'
-                        : 'Insert record into SQL database & provision tree'}
+                        ? 'Update existing MongoDB record or click "+ New" for next sequential entry'
+                        : 'Insert record into MongoDB & provision tree'}
                     </p>
                   </div>
                 </div>
@@ -812,7 +812,7 @@ export const SuperAdminDashboard: React.FC = () => {
                     <Database className="w-4 h-4 text-[#2563EB]" />
                     <span>Live Customer & Family Tree Table</span>
                   </h2>
-                  <p className="text-[11px] text-slate-600 font-medium">Live records from SQL table: `customers_family_trees`</p>
+                  <p className="text-[11px] text-slate-600 font-medium">Live records from MongoDB collection: <code>customer_tenants</code></p>
                 </div>
 
                 <div className="relative w-full sm:w-64">
@@ -847,7 +847,7 @@ export const SuperAdminDashboard: React.FC = () => {
                       <tr>
                         <td colSpan={8} className="py-8 text-center text-slate-400">
                           <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-blue-500" />
-                          <span>Querying SQL database records...</span>
+                          <span>Querying MongoDB records...</span>
                         </td>
                       </tr>
                     ) : filteredCustomers.length === 0 ? (
@@ -958,7 +958,7 @@ export const SuperAdminDashboard: React.FC = () => {
                                     e.stopPropagation();
                                     handleDeleteCustomer(cust.customer_id, cust.customer_name);
                                   }}
-                                  title="Delete Customer Record from SQL Database"
+                                  title="Delete Customer Record from MongoDB"
                                   className="p-1.5 rounded-lg text-slate-600 hover:text-red-700 hover:bg-red-50 border border-slate-300 transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -987,7 +987,7 @@ export const SuperAdminDashboard: React.FC = () => {
             }
           }}
           title="Master Admin Account Settings"
-          description="Update your Master Admin login credentials. New credentials will be immediately persisted in the SQL database for subsequent logins."
+          description="Update your Master Admin login credentials. New credentials will be immediately persisted in MongoDB for subsequent logins."
           maxWidth="md"
         >
           <form onSubmit={handleSaveAccountSettings} className="space-y-4">
@@ -1043,7 +1043,7 @@ export const SuperAdminDashboard: React.FC = () => {
             )}
 
             <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-100 text-[11px] text-indigo-900 leading-relaxed">
-              <strong>Persistence note:</strong> Credential changes are written to the SQLite <code>super_admin_credentials</code> table and synced directly with your authentication session.
+              <strong>Persistence note:</strong> Credential changes are written to the MongoDB <code>super_admin_credentials</code> collection and synced directly with your authentication session.
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E2E8F0]">

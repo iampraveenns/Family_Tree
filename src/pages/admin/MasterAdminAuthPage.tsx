@@ -169,7 +169,7 @@ export const MasterAdminAuthPage: React.FC = () => {
           <div className="mt-6 pt-4 border-t border-slate-100 text-center">
             <p className="text-[11px] text-slate-500 font-medium flex items-center justify-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>Protected SQLite Tenant & Multi-Family Database Access</span>
+              <span>Protected Tenant & Multi-Family MongoDB Access</span>
             </p>
           </div>
         </Card>

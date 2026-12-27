@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { config } from '../../config/index.ts';
+import { config, resolveStorageProviderConfig } from '../../config/index.ts';
 import { logger } from '../../utils/logger.ts';
 import {
   AppwriteStorageService,
@@ -212,14 +212,20 @@ export class S3StorageService implements IMediaStorageService {
 
 // Storage Service Factory Singleton
 let activeStorageService: IMediaStorageService | null = null;
+let activeServiceIsInjected = false;
+let activeServiceKey: string | null = null;
 let legacyLocalStorageService: LocalStorageService | null = null;
 
 export function setMediaStorageService(service: IMediaStorageService | null): void {
   activeStorageService = service;
+  activeServiceIsInjected = service !== null;
+  activeServiceKey = null;
 }
 
 export function resetMediaStorageService(): void {
   activeStorageService = null;
+  activeServiceIsInjected = false;
+  activeServiceKey = null;
 }
 
 export function getLegacyLocalStorageService(): LocalStorageService {
@@ -230,16 +236,48 @@ export function getLegacyLocalStorageService(): LocalStorageService {
 }
 
 export function getMediaStorageService(): IMediaStorageService {
-  if (!activeStorageService) {
-    const requestedProvider = (process.env.STORAGE_PROVIDER || config.STORAGE_PROVIDER || 'appwrite').trim().toLowerCase();
-    if (requestedProvider === 's3' && (process.env.STORAGE_BUCKET || config.STORAGE_BUCKET)) {
-      activeStorageService = new S3StorageService();
-    } else if (requestedProvider === 'local') {
-      activeStorageService = new LocalStorageService();
-    } else {
-      activeStorageService = new AppwriteStorageService();
-    }
+  if (activeStorageService && activeServiceIsInjected) {
+    return activeStorageService;
   }
+
+  const resolved = resolveStorageProviderConfig(process.env, config.STORAGE_PROVIDER);
+  const nextKey = `${resolved.provider}:${resolved.activeDriver}`;
+
+  if (!activeStorageService || activeServiceKey !== nextKey) {
+    if (resolved.provider === 'appwrite') {
+      if (resolved.appwrite.configured) {
+        logger.info(
+          { provider: resolved.provider, activeDriver: resolved.activeDriver },
+          'Selected AppwriteStorageService as active media storage driver'
+        );
+      } else {
+        logger.warn(
+          {
+            provider: resolved.provider,
+            activeDriver: resolved.activeDriver,
+            missingVars: resolved.appwrite.missingVars,
+            endpointValid: resolved.appwrite.endpointValid,
+            endpointHasPlaceholder: resolved.appwrite.endpointHasPlaceholder,
+          },
+          resolved.diagnostic || 'Appwrite storage is not fully configured; refusing silent local fallback'
+        );
+      }
+      activeStorageService = new AppwriteStorageService();
+    } else if (resolved.activeDriver === 's3') {
+      activeStorageService = new S3StorageService();
+    } else {
+      if (resolved.fallbackActive && resolved.diagnostic) {
+        logger.warn(
+          { provider: resolved.provider, activeDriver: resolved.activeDriver },
+          resolved.diagnostic
+        );
+      }
+      activeStorageService = new LocalStorageService();
+    }
+    activeServiceIsInjected = false;
+    activeServiceKey = nextKey;
+  }
+
   return activeStorageService;
 }
 
