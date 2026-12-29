@@ -14,7 +14,7 @@ if (typeof window !== 'undefined') {
     }
     return false;
   };
-
+ 
   const prevOnError = window.onerror;
   window.onerror = (message, source, lineno, colno, error) => {
     if (isResizeObserverError(message) || (error && isResizeObserverError(error.message))) {
