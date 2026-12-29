@@ -52,12 +52,30 @@ export const getHealth = (req: Request, res: Response) => {
     }
   }
 
-  return res.status(200).json({
-    success: true,
-    message: 'FamilyRoots API is running',
+  const isProduction = (process.env.NODE_ENV || config.NODE_ENV) === 'production';
+  const storageConfigured = activeStorageDriver !== 'unconfigured' && storageValid;
+  const isHealthy = dbStatus.isConnected && (storageProvider !== 'appwrite' || storageConfigured);
+  const httpStatus = isProduction && !dbStatus.isConnected ? 503 : 200;
+
+  return res.status(httpStatus).json({
+    success: httpStatus < 500,
+    message: httpStatus < 500 ? 'FamilyRoots API is running' : 'FamilyRoots API is unavailable (database disconnected)',
     version: '1.0.0',
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV || config.NODE_ENV,
+    data: {
+      runtime: 'nodejs-express',
+      status: isHealthy ? 'ok' : 'degraded',
+      database: {
+        connected: dbStatus.isConnected,
+        status: dbStatus.isConnected ? 'connected' : 'disconnected',
+        provider: dbStatus.provider,
+      },
+      storage: {
+        provider: storageProvider,
+        configured: storageConfigured,
+      },
+    },
     database: {
       connected: dbStatus.isConnected,
       status: dbStatus.isConnected ? 'connected' : 'offline_fallback',

@@ -57,10 +57,18 @@ async function isConfiguredMongoReachable(): Promise<boolean> {
 }
 
 async function initializeDatabaseState(): Promise<void> {
+  const isProduction = (process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+
+  // Production safety: never auto-seed or auto-migrate existing MongoDB Atlas data on server startup.
+  if (isProduction) {
+    logger.info('Production mode: skipping automatic seed and migration hooks on startup.');
+    return;
+  }
+
   // Dynamic data architecture: Family trees build dynamically from real user accounts.
   logger.info('Dynamic data architecture active: No hardcoded trees seeded.');
 
-  // Initialize three-tier authentication and MongoDB tenant synchronization
+  // Initialize three-tier authentication and MongoDB tenant synchronization (non-production only)
   try {
     const { authService } = await import('./server/src/services/authService.ts');
     await authService.ensureThreeTierSeed();
@@ -69,7 +77,7 @@ async function initializeDatabaseState(): Promise<void> {
     logger.info({ demoErr }, 'Three-tier initialization note');
   }
 
-  // Run idempotent memory type migration hook (non-exiting, keeps MongoDB connected)
+  // Run idempotent memory type migration hook (non-production only; non-exiting, keeps MongoDB connected)
   try {
     const { runMemoryTypeMigration } = await import('./server/src/services/memoryTypeMigration.ts');
     await runMemoryTypeMigration();

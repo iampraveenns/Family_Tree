@@ -97,7 +97,12 @@ function getCorsHeaders(request: Request, env: Env): Record<string, string> {
   const origin = request.headers.get('Origin');
   if (!origin) return {};
 
-  const allowed = new Set<string>(['http://localhost:3000', 'http://localhost:5173']);
+  const allowed = new Set<string>([
+    'https://familyweb.in',
+    'https://www.familyweb.in',
+    'http://localhost:3000',
+    'http://localhost:5173',
+  ]);
   if (env.CLIENT_URL?.trim()) {
     allowed.add(env.CLIENT_URL.trim().replace(/\/+$/, ''));
   }
@@ -420,6 +425,16 @@ async function readJsonBody(request: Request): Promise<{ ok: true; data: Record<
 // ---------------------------------------------------------------------------
 
 async function proxyToBackend(request: Request, backendBase: URL, env: Env): Promise<Response> {
+  if (request.headers.get('X-FamilyTree-Proxy')) {
+    return sendError(
+      request,
+      env,
+      'PROXY_LOOP_DETECTED',
+      'Refusing to proxy request because a proxy loop was detected.',
+      508
+    );
+  }
+
   const incomingUrl = new URL(request.url);
   const targetUrl = new URL(incomingUrl.pathname + incomingUrl.search, backendBase);
 
@@ -430,17 +445,21 @@ async function proxyToBackend(request: Request, backendBase: URL, env: Env): Pro
     'authorization',
     'content-type',
     'cookie',
+    'if-modified-since',
+    'if-none-match',
     'origin',
     'range',
     'user-agent',
     'x-master-email',
     'x-master-password',
+    'x-request-id',
     'x-requested-with',
   ];
   for (const name of allowedHeaderNames) {
     const value = request.headers.get(name);
     if (value) forwardHeaders.set(name, value);
   }
+  forwardHeaders.set('X-FamilyTree-Proxy', 'cloudflare-worker');
   forwardHeaders.set('X-Forwarded-Host', incomingUrl.host);
   forwardHeaders.set('X-Forwarded-Proto', incomingUrl.protocol.replace(':', ''));
   const connectingIp = request.headers.get('CF-Connecting-IP');
@@ -458,6 +477,25 @@ async function proxyToBackend(request: Request, backendBase: URL, env: Env): Pro
     });
 
     const responseHeaders = new Headers(upstreamResponse.headers);
+
+    // Explicitly preserve multiple Set-Cookie headers when supported by runtime
+    const getSetCookie = (upstreamResponse.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+    if (typeof getSetCookie === 'function') {
+      const cookies = getSetCookie.call(upstreamResponse.headers);
+      if (cookies.length > 0) {
+        responseHeaders.delete('set-cookie');
+        for (const cookie of cookies) {
+          responseHeaders.append('set-cookie', cookie);
+        }
+      }
+    }
+
+    // Never emit wildcard CORS on credentialed responses
+    if (responseHeaders.get('Access-Control-Allow-Origin') === '*') {
+      responseHeaders.delete('Access-Control-Allow-Origin');
+      responseHeaders.delete('Access-Control-Allow-Credentials');
+    }
+
     const corsHeaders = getCorsHeaders(request, env);
     for (const [key, value] of Object.entries(corsHeaders)) {
       responseHeaders.set(key, value);

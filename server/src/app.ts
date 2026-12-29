@@ -88,8 +88,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const shouldServeStatic = options.serveStatic ?? false;
   const staticInfo = shouldServeStatic ? resolveStaticDistDir(options.distDir) : null;
 
-  // Trust reverse proxy (e.g. Cloud Run, Nginx)
-  app.set('trust proxy', 1);
+  // Trust bounded reverse proxy hops (default 2 in production: Cloudflare -> Render -> Express)
+  const rawTrustProxy = Number(process.env.TRUST_PROXY_HOPS);
+  const trustProxyHops =
+    Number.isInteger(rawTrustProxy) && rawTrustProxy >= 0 && rawTrustProxy <= 5
+      ? rawTrustProxy
+      : process.env.NODE_ENV === 'production'
+        ? 2
+        : 1;
+  app.set('trust proxy', trustProxyHops);
 
   // Security Headers
   app.use(
@@ -197,6 +204,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const allowedOrigins = Array.from(
     new Set([
       config.CLIENT_URL.replace(/\/+$/, ''),
+      'https://familyweb.in',
+      'https://www.familyweb.in',
       'http://localhost:3000',
       'http://localhost:5173',
       ...extraAllowedOrigins,
