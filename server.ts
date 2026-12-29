@@ -1,8 +1,6 @@
 import dns from 'dns';
 import net from 'net';
-import path from 'path';
 import tls from 'tls';
-import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { createApp } from './server/src/app.ts';
 import { database } from './server/src/config/database.ts';
@@ -81,8 +79,8 @@ async function initializeDatabaseState(): Promise<void> {
 }
 
 async function bootstrap() {
-  const app = createApp();
   const isProduction = process.env.NODE_ENV === 'production';
+  const app = createApp({ serveStatic: isProduction });
   let dbInitialized = false;
   let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -163,14 +161,6 @@ async function bootstrap() {
     });
     app.use(vite.middlewares);
     logger.info('Vite development middleware mounted');
-  } else {
-    // Production static serving
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-    logger.info({ distPath }, 'Serving production build from dist');
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
