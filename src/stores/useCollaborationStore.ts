@@ -10,6 +10,7 @@ import {
   ActivityFeedItem,
 } from '../types/index.ts';
 import { getAuthTokenOrEnsure, authenticatedFetch } from '../utils/api.ts';
+import { apiUrl } from '../utils/apiConfig.ts';
 
 interface CollaborationState {
   memberships: FamilyMembershipItem[];
@@ -209,7 +210,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/memberships/invitations`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/memberships/invitations`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -255,7 +256,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/memberships/invitations/${invitationId}/resend`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/memberships/invitations/${invitationId}/resend`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -294,7 +295,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/memberships/invitations/${invitationId}`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/memberships/invitations/${invitationId}`), {
         method: 'DELETE',
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -326,7 +327,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/memberships/${membershipId}/role`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/memberships/${membershipId}/role`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -362,7 +363,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/memberships/${membershipId}/status`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/memberships/${membershipId}/status`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -398,7 +399,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/branches`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/branches`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -428,7 +429,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/branches/${branchId}/archive`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/branches/${branchId}/archive`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -458,7 +459,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/branches/${branchId}/managers`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/branches/${branchId}/managers`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -488,7 +489,7 @@ export const useCollaborationStore = create<CollaborationState>((set, get) => ({
     set({ isActionLoading: true, error: null });
     try {
       const token = await getAuthTokenOrEnsure();
-      const res = await fetch(`/api/families/${familyId}/branches/${sourceBranchId}/transfer-member`, {
+      const res = await fetch(apiUrl(`/api/families/${familyId}/branches/${sourceBranchId}/transfer-member`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

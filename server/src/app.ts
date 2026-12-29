@@ -190,11 +190,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
   }
 
   // CORS Configuration (scoped to API & auth routes so static assets are never rejected with 500)
-  const allowedOrigins = [
-    config.CLIENT_URL,
-    'http://localhost:3000',
-    'http://localhost:5173',
-  ];
+  const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const allowedOrigins = Array.from(
+    new Set([
+      config.CLIENT_URL.replace(/\/+$/, ''),
+      'http://localhost:3000',
+      'http://localhost:5173',
+      ...extraAllowedOrigins,
+    ])
+  );
 
   const apiCors = cors((req, callback) => {
     const origin = req.headers.origin;

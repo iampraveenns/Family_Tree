@@ -14,6 +14,7 @@ import { Input } from '../../components/ui/Input.tsx';
 import { PasswordInput } from '../../components/ui/PasswordInput.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { setAuthTokens, clearMasterAdminBackupSession } from '../../utils/api.ts';
+import { apiUrl } from '../../utils/apiConfig.ts';
 
 export const MasterAdminAuthPage: React.FC = () => {
   const navigate = useNavigate();
@@ -42,7 +43,7 @@ export const MasterAdminAuthPage: React.FC = () => {
 
     setIsLoading(true);
     try {
-      const res = await fetch('/api/access/masteradmin', {
+      const res = await fetch(apiUrl('/api/access/masteradmin'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

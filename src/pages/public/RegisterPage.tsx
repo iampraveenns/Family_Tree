@@ -12,6 +12,7 @@ import { Input } from '../../components/ui/Input.tsx';
 import { PasswordInput } from '../../components/ui/PasswordInput.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { setAuthTokens, clearMasterAdminBackupSession } from '../../utils/api.ts';
+import { apiUrl } from '../../utils/apiConfig.ts';
 import { useFamilyStore } from '../../stores/useFamilyStore.ts';
 import { useCollaborationStore } from '../../stores/useCollaborationStore.ts';
 
@@ -65,7 +66,7 @@ export const RegisterPage: React.FC = () => {
         return;
       }
       try {
-        const masterRes = await fetch('/api/access/masteradmin', {
+        const masterRes = await fetch(apiUrl('/api/access/masteradmin'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ email: cleanIdentifier, password: cleanPassword }),
@@ -113,7 +114,7 @@ export const RegisterPage: React.FC = () => {
     }
 
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

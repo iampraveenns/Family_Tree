@@ -2,6 +2,8 @@
  * Client API Client with Automatic Authentication & Token Handling
  */
 
+import { apiUrl } from './apiConfig.ts';
+
 const TOKEN_KEY = 'familyroots_token';
 const REFRESH_TOKEN_KEY = 'familyroots_refresh_token';
 const MASTER_TOKEN_KEY = 'familyroots_master_token';
@@ -115,7 +117,7 @@ export async function setRoleSession(role: 'ADMIN' | 'VIEWER'): Promise<boolean>
   localStorage.setItem(SELECTED_ROLE_KEY, role);
   clearAuthTokens();
   try {
-    const res = await fetch(`/api/auth/demo-session?role=${role.toLowerCase()}`);
+    const res = await fetch(apiUrl(`/api/auth/demo-session?role=${role.toLowerCase()}`));
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.data?.accessToken) {
@@ -148,7 +150,7 @@ export async function ensureAuthSession(forceRefresh = false): Promise<string | 
       const storedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
       if (storedRefreshToken) {
         try {
-          const refreshRes = await fetch('/api/auth/refresh', {
+          const refreshRes = await fetch(apiUrl('/api/auth/refresh'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refreshToken: storedRefreshToken }),
@@ -227,7 +229,8 @@ export async function authenticatedFetch(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let response = await fetch(input, { ...init, headers });
+  const resolvedInput = typeof input === 'string' && input.startsWith('/api') ? apiUrl(input) : input;
+  let response = await fetch(resolvedInput, { ...init, headers });
 
   if (response.status === 401) {
     localStorage.removeItem(TOKEN_KEY);
@@ -235,7 +238,7 @@ export async function authenticatedFetch(
     if (refreshedToken) {
       const retryHeaders = new Headers(init.headers || {});
       retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
-      response = await fetch(input, { ...init, headers: retryHeaders });
+      response = await fetch(resolvedInput, { ...init, headers: retryHeaders });
     } else {
       notifyAuthExpired();
     }
@@ -273,7 +276,8 @@ export async function apiRequest<T = any>(
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(endpoint.startsWith('/api') ? endpoint : `/api${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`, {
+  const targetPath = endpoint.startsWith('/api') ? endpoint : `/api${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  const response = await fetch(apiUrl(targetPath), {
     ...options,
     headers,
   });

@@ -10,13 +10,16 @@
     "dev:client": "vite --port=3000 --host=0.0.0.0",
     "dev:server": "tsx server/src/server.ts",
     "build:client": "vite build",
+    "build:worker": "esbuild worker/index.ts --bundle --platform=node --format=esm --conditions=workerd,worker,browser --external:cloudflare:* --outfile=dist-worker/index.js",
+    "dev:cf": "npx wrangler dev",
+    "deploy:cf": "npx wrangler deploy",
     "preview": "vite preview",
     "seed": "tsx server/src/scripts/seed.ts",
     "clean:demo": "tsx server/src/scripts/cleanDemoData.ts",
     "migrate:memories": "tsx server/src/scripts/migrateMemoryTypes.ts",
     "migrate:sqlite-to-mongo": "tsx server/src/scripts/migrateSqliteToMongo.ts",
     "test": "vitest run",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist dist-worker server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
