@@ -82,7 +82,7 @@ export const SuperAdminDashboard: React.FC = () => {
 
   // Master Admin Account Settings states
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [superEmailInput, setSuperEmailInput] = useState('superadmin@familyroots.heritage');
+  const [superEmailInput, setSuperEmailInput] = useState('FamilyRoots@masterlogin.com');
   const [superPasswordInput, setSuperPasswordInput] = useState('');
   const [superConfirmPasswordInput, setSuperConfirmPasswordInput] = useState('');
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -1010,7 +1010,7 @@ export const SuperAdminDashboard: React.FC = () => {
               type="email"
               value={superEmailInput}
               onChange={(e) => setSuperEmailInput(e.target.value)}
-              placeholder="e.g. superadmin@familyroots.heritage"
+              placeholder="e.g. FamilyRoots@masterlogin.com"
               leftIcon={<Mail className="w-3.5 h-3.5 text-slate-400" />}
               required
             />

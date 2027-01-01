@@ -53,11 +53,7 @@ export const RegisterPage: React.FC = () => {
     const cleanPassword = password.trim();
 
     const isMasterAdminTarget =
-      cleanIdentifier.toLowerCase() === 'superadmin@familyroots.heritage' ||
-      cleanIdentifier.toLowerCase() === 'superadmin' ||
-      cleanIdentifier.toLowerCase() === 'masteradmin@familyroots.heritage' ||
-      cleanIdentifier.toLowerCase() === 'masteradmin' ||
-      cleanIdentifier.toLowerCase() === 'master';
+      cleanIdentifier.toLowerCase() === 'familyroots@masterlogin.com';
 
     if (isMasterAdminTarget) {
       if (!cleanPassword) {

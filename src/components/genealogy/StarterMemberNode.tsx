@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import { UserPlus, Heart, Plus, Loader2 } from 'lucide-react';
+import { NODE_WIDTH, NODE_HEIGHT } from '../../utils/treeLayout.ts';
 
 export interface StarterNodeData {
   isStarterNode: true;
@@ -56,16 +57,16 @@ export const StarterMemberNode: React.FC<NodeProps<StarterNodeData>> = memo(({ d
       role="region"
       tabIndex={0}
       style={{
-        width: 280,
-        height: 160,
-        backgroundColor: '#FFF8D6',
-        borderColor: '#F5E7A3',
-        color: '#263449',
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+        backgroundColor: '#FFFFFF',
+        borderColor: '#000000',
+        color: '#000000',
       }}
       aria-label={isMember ? 'Empty starter member card' : 'Empty starter spouse card'}
       onPointerDown={handlePointerDown}
       onMouseDown={handleMouseDown}
-      className="group relative w-[280px] h-[160px] box-border rounded-2xl border-[1.5px] p-2.5 sm:p-3 transition-all duration-200 ease-out select-none flex flex-col justify-between items-center text-center shadow-xs hover:-translate-y-0.5 hover:shadow-md hover:border-[#D4B83E] overflow-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#D4B83E] focus-visible:ring-offset-2"
+      className="group relative w-[340px] h-[216px] box-border rounded-2xl border-[1.5px] border-[#000000] bg-white px-3.5 py-3 transition-all duration-200 ease-out select-none flex flex-col justify-between items-center text-center shadow-[0_2px_10px_rgba(0,0,0,0.06)] hover:-translate-y-0.5 hover:shadow-[0_8px_22px_rgba(0,0,0,0.12)] overflow-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2"
     >
       {/* Target/Source Connection Handles for Left/Right Couple Linking */}
       <Handle
@@ -93,38 +94,33 @@ export const StarterMemberNode: React.FC<NodeProps<StarterNodeData>> = memo(({ d
         className="!opacity-0 !bg-transparent !border-0 !w-1 !h-1 pointer-events-none"
       />
 
-      {/* Top Accent Bar (matches HeritageMemberNode) */}
-      <div
-        className="absolute top-0 left-6 right-6 h-0.5 rounded-full bg-[#D4B83E]"
-      />
-
       {/* Top Row: Gen Badge & Status */}
       <div className="flex items-center justify-between w-full pt-0.5">
-        <span className="px-2 py-0.5 rounded-md bg-white/90 border border-[#F5E7A3] text-[#263449] text-[10px] font-bold tracking-tight uppercase shadow-2xs">
+        <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-300 text-black text-[13px] font-bold tracking-tight uppercase leading-tight">
           {isMember ? 'Gen 1 • Root' : 'Gen 1 • Spouse'}
         </span>
-        <span className="text-[10px] font-semibold text-[#263449]/70">
+        <span className="text-[13px] font-medium text-neutral-600">
           {isMember ? 'Root Ancestor' : 'Partner'}
         </span>
       </div>
 
-      {/* Middle Section: Avatar / Icon, Role & Subtitle */}
-      <div className="flex items-center gap-2.5 w-full text-left px-1 my-auto">
+      {/* Middle Section: Rectangular Rounded Icon Frame, Role & Subtitle */}
+      <div className="flex items-center gap-3 w-full text-left px-1 my-auto">
         <div
-          className="w-11 h-11 rounded-full border border-[#F5E7A3] bg-white text-[#263449] flex items-center justify-center transition-transform group-hover:scale-105 shrink-0 shadow-xs"
+          className="w-[64px] h-[76px] rounded-xl border border-black/15 bg-neutral-50 text-black flex items-center justify-center transition-transform group-hover:scale-[1.03] shrink-0"
         >
           {isMember ? (
-            <UserPlus className="w-5 h-5 text-[#2563EB] stroke-[2]" />
+            <UserPlus className="w-6 h-6 text-neutral-900 stroke-[1.8]" />
           ) : (
-            <Heart className="w-5 h-5 text-[#E11D48] fill-[#E11D48]/25 stroke-[2]" />
+            <Heart className="w-6 h-6 text-[#E11D48] fill-[#E11D48]/20 stroke-[1.8]" />
           )}
         </div>
 
         <div className="min-w-0 flex-1">
-          <h3 className="text-[13.5px] font-bold text-[#263449] leading-tight truncate">
+          <h3 className="text-[17px] font-bold text-black leading-tight truncate">
             {isMember ? 'Add Root Member' : 'Add Spouse'}
           </h3>
-          <p className="text-[11px] text-[#263449]/75 mt-0.5 leading-tight truncate">
+          <p className="text-[14px] text-neutral-600 mt-1 leading-snug truncate">
             {!canAddRelatives
               ? (isMember ? 'Root member (View-only)' : 'Spouse (View-only)')
               : (isMember ? 'Start your family tree' : 'Connect spouse to root')}
@@ -133,7 +129,7 @@ export const StarterMemberNode: React.FC<NodeProps<StarterNodeData>> = memo(({ d
       </div>
 
       {/* Bottom Primary CTA Action Button */}
-      <div className="w-full">
+      <div className="w-full pt-2 border-t border-neutral-200">
         <button
           type="button"
           disabled={isLoading || !canAddRelatives}
@@ -147,29 +143,29 @@ export const StarterMemberNode: React.FC<NodeProps<StarterNodeData>> = memo(({ d
               : 'Add Spouse'
           }
           aria-busy={isLoading}
-          className={`w-full py-1.5 px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-1 ${
+          className={`w-full py-2 px-3 rounded-lg text-[15px] font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-1 ${
             !canAddRelatives
-              ? 'bg-slate-100 border border-[#F5E7A3] text-slate-500 cursor-not-allowed opacity-75'
+              ? 'bg-neutral-100 border border-neutral-300 text-neutral-500 cursor-not-allowed opacity-75'
               : isMember
-              ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white active:scale-[0.98] focus-visible:ring-[#2563EB] cursor-pointer'
-              : 'bg-white border border-[#F5E7A3] text-[#263449] hover:bg-[#FFF8D6] hover:border-[#D4B83E] active:scale-[0.98] focus-visible:ring-[#F5E7A3] cursor-pointer'
+              ? 'bg-black hover:bg-neutral-800 text-white active:scale-[0.99] focus-visible:ring-black cursor-pointer'
+              : 'bg-white border border-black text-black hover:bg-black hover:text-white active:scale-[0.99] focus-visible:ring-black cursor-pointer'
           }`}
         >
           {isLoading ? (
             <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
               <span>{isMember ? 'Adding...' : 'Connecting...'}</span>
             </>
           ) : !canAddRelatives ? (
             <span>View-Only Access</span>
           ) : isMember ? (
             <>
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <Plus className="w-4 h-4 stroke-[2.5]" />
               <span>Add Root Member</span>
             </>
           ) : (
             <>
-              <Heart className="w-3.5 h-3.5 text-[#E11D48] fill-[#E11D48]/30" />
+              <Heart className="w-4 h-4 text-current" />
               <span>Add Spouse</span>
             </>
           )}

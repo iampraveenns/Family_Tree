@@ -47,7 +47,7 @@ describe('Cloudflare Worker API & Auth Entrypoint', () => {
 
     await SuperAdminCredential.create({
       singletonKey: 'MASTER_ADMIN',
-      email: 'superadmin@familyroots.heritage',
+      email: 'familyroots@masterlogin.com',
       passwordHash: await bcrypt.hash(masterPass, 10),
     });
 
@@ -107,7 +107,7 @@ describe('Cloudflare Worker API & Auth Entrypoint', () => {
       new Request('https://familyweb.in/access/masteradmin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: 'superadmin@familyroots.heritage', password: masterPass }),
+        body: JSON.stringify({ email: 'FamilyRoots@masterlogin.com', password: masterPass }),
       }),
       env
     );
@@ -115,6 +115,24 @@ describe('Cloudflare Worker API & Auth Entrypoint', () => {
     const json = (await postRes.json()) as any;
     expect(json.success).toBe(true);
     expect(json.data.user.role).toBe('SUPER_ADMIN');
+
+    for (const legacyAlias of [
+      'superadmin@familyroots.heritage',
+      'superadmin',
+      'masteradmin@familyroots.heritage',
+      'masteradmin',
+      'master',
+    ]) {
+      const legacyRes = await worker.fetch(
+        new Request('https://familyweb.in/access/masteradmin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ email: legacyAlias, password: masterPass }),
+        }),
+        env
+      );
+      expect(legacyRes.status).toBe(401);
+    }
   });
 
   it('returns JSON 405 with Allow: POST when /api/auth/login receives GET', async () => {

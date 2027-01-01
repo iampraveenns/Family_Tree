@@ -80325,9 +80325,8 @@ async function handleDirectLogin(request, env, masterOnly = false) {
   if (!ctx.ok) return ctx.response;
   const { models, jwtSecret } = ctx;
   const superCreds = await models.SuperAdminCredential.findOne({ singletonKey: "MASTER_ADMIN" });
-  const activeSuperEmail = (superCreds?.email || "superadmin@familyroots.heritage").toLowerCase().trim();
-  const isDefaultSuperEmail = activeSuperEmail === "superadmin@familyroots.heritage";
-  const isSuperAdminIdentifier = identifier === activeSuperEmail || isDefaultSuperEmail && (identifier === "superadmin@familyroots.heritage" || identifier === "superadmin" || identifier === "masteradmin@familyroots.heritage" || identifier === "masteradmin" || identifier === "master");
+  const activeSuperEmail = (superCreds?.email || env.MASTER_ADMIN_EMAIL || "familyroots@masterlogin.com").toLowerCase().trim();
+  const isSuperAdminIdentifier = identifier === activeSuperEmail;
   if (masterOnly || isSuperAdminIdentifier) {
     if (!isSuperAdminIdentifier || !superCreds?.passwordHash) {
       await safeWriteAudit(models.AuditLog, "unauthenticated", "SECURITY_VIOLATION", identifier, {

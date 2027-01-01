@@ -1,8 +1,7 @@
 /**
  * Node Color Theme Palettes for Genealogy Member Nodes
- * Features soft pastel palettes with high-readability text.
- * The default yellow palette is a soft, pale butter-yellow pastel (#FFF8D6)
- * matching the low-contrast pastel aesthetic of the other variants.
+ * Default executive theme: crisp pure white (#FFFFFF) background with sharp black (#000000)
+ * border and high-contrast typography for maximum legibility in customer demos.
  */
 
 export interface NodeColorPalette {
@@ -16,28 +15,32 @@ export interface NodeColorPalette {
   chipBg: string;
 }
 
-export const BUTTER_YELLOW_COLOR: NodeColorPalette = {
-  id: 'yellow',
-  name: 'Butter Yellow',
-  background: '#FFF8D6',
-  border: '#F5E7A3',
-  text: '#263449',
-  accent: '#D4B83E',
-  dot: '#F5E7A3',
-  chipBg: '#FEF9C3',
+export const EXECUTIVE_WHITE_COLOR: NodeColorPalette = {
+  id: 'white',
+  name: 'Classic White',
+  background: '#FFFFFF',
+  border: '#000000',
+  text: '#000000',
+  accent: '#111827',
+  dot: '#111827',
+  chipBg: '#F3F4F6',
 };
 
-export const DEFAULT_NODE_COLOR: NodeColorPalette = BUTTER_YELLOW_COLOR;
+// Backwards-compatible alias kept for any existing imports
+export const BUTTER_YELLOW_COLOR: NodeColorPalette = EXECUTIVE_WHITE_COLOR;
+
+export const DEFAULT_NODE_COLOR: NodeColorPalette = EXECUTIVE_WHITE_COLOR;
 
 export const NODE_COLOR_PALETTES: Record<string, NodeColorPalette> = {
-  yellow: BUTTER_YELLOW_COLOR,
+  white: EXECUTIVE_WHITE_COLOR,
+  yellow: EXECUTIVE_WHITE_COLOR,
 };
 
-export const ALL_NODE_COLOR_PALETTES: NodeColorPalette[] = [BUTTER_YELLOW_COLOR];
+export const ALL_NODE_COLOR_PALETTES: NodeColorPalette[] = [EXECUTIVE_WHITE_COLOR];
 
 /**
- * Resolves the node color palette, strictly defaulting to the universal soft Butter Yellow palette (#FFF8D6).
+ * Resolves the node color palette, defaulting to the crisp white & black executive palette.
  */
 export function getNodeColorPalette(_colorKey?: string | null): NodeColorPalette {
-  return BUTTER_YELLOW_COLOR;
+  return EXECUTIVE_WHITE_COLOR;
 }

@@ -15,6 +15,7 @@ import { MemberAvatar } from '../ui/MemberAvatar.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { ProfilePhotoLightboxModal } from './ProfilePhotoLightboxModal.tsx';
 import { getNodeColorPalette } from '../../constants/nodeColors.ts';
+import { NODE_WIDTH, NODE_HEIGHT } from '../../utils/treeLayout.ts';
 
 export interface HeritageMemberNodeData {
   member: FamilyMember;
@@ -469,34 +470,28 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
       tabIndex={0}
       role="region"
       style={{
-        width: 280,
-        height: 160,
-        backgroundColor: nodePalette.background,
-        borderColor: isHovered
-          ? '#D4B83E'
-          : isPathHighlighted || isSelected || isFocused
-          ? '#D4B83E'
-          : isHoverRelated
-          ? '#EAB308'
-          : nodePalette.border,
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+        backgroundColor: '#FFFFFF',
+        borderColor: '#000000',
         color: nodePalette.text,
       }}
       aria-label={`Family member ${fullName}, Generation ${member.generation}`}
-      className={`group relative w-[280px] h-[160px] box-border rounded-2xl border-[1.5px] p-2.5 transition-all duration-200 ease-out cursor-default select-none outline-none flex flex-col justify-between shadow-xs hover:border-[#D4B83E] ${
+      className={`group relative w-[340px] h-[216px] box-border rounded-2xl border-[1.5px] border-[#000000] bg-white px-3.5 py-3 transition-all duration-200 ease-out cursor-default select-none outline-none flex flex-col justify-between ${
         isPhotoMenuOpen ? 'overflow-visible z-50' : 'overflow-hidden'
       } ${
         isPathHighlighted
-          ? 'shadow-[0_0_0_2px_#D4B83E,0_8px_24px_rgba(212,184,62,0.22)] z-30'
+          ? 'shadow-[0_0_0_2.5px_#000000,0_10px_28px_rgba(0,0,0,0.16)] z-30'
           : isSelected
-          ? 'shadow-[0_0_0_2px_#D4B83E,0_8px_24px_rgba(212,184,62,0.22)] -translate-y-0.5 z-30'
+          ? 'shadow-[0_0_0_2.5px_#000000,0_10px_28px_rgba(0,0,0,0.16)] -translate-y-0.5 z-30'
           : isFocused
-          ? 'shadow-[0_4px_16px_rgba(212,184,62,0.18)] z-20'
+          ? 'shadow-[0_6px_20px_rgba(0,0,0,0.12)] z-20'
           : isHovered
-          ? '-translate-y-0.5 shadow-md z-20'
+          ? '-translate-y-0.5 shadow-[0_8px_22px_rgba(0,0,0,0.12)] z-20'
           : isHoverRelated
-          ? 'shadow-xs'
-          : 'shadow-xs hover:-translate-y-0.5 hover:shadow-md'
-      } ${isDimmed ? 'opacity-55' : isHoverRelated || isFocused ? 'opacity-95' : 'opacity-100'}`}
+          ? 'shadow-[0_4px_14px_rgba(0,0,0,0.09)]'
+          : 'shadow-[0_2px_10px_rgba(0,0,0,0.06)] hover:-translate-y-0.5 hover:shadow-[0_8px_22px_rgba(0,0,0,0.12)]'
+      } ${isDimmed ? 'opacity-50' : isHoverRelated || isFocused ? 'opacity-95' : 'opacity-100'}`}
     >
       {/* Top Handle (Parent connections) */}
       <Handle
@@ -535,48 +530,48 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
         <div
           onClick={(e) => e.stopPropagation()}
           data-testid={`node-popup-editbar-${member.id}`}
-          className="absolute -top-11 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-xl bg-white/95 backdrop-blur-xs shadow-lg border border-slate-300 text-[11px] whitespace-nowrap text-[#17233C]"
+          className="absolute -top-12 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2 py-1 rounded-xl bg-white/95 backdrop-blur-xs shadow-lg border border-black/80 text-[13px] whitespace-nowrap text-black"
         >
           <button
             type="button"
             onClick={() => onOpenProfile?.(member)}
-            className="px-2.5 py-1 rounded-lg hover:bg-slate-100 text-[#17233C] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="px-2.5 py-1 rounded-lg hover:bg-neutral-100 text-black font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
             title="View Profile Details"
           >
-            <User className="w-3.5 h-3.5 text-[#2563EB]" />
-            <span className="text-[#17233C]">Profile</span>
+            <User className="w-3.5 h-3.5 text-neutral-800" />
+            <span className="text-black">Profile</span>
           </button>
           {canEdit && (
             <>
-              <div className="w-[1px] h-3.5 bg-slate-300" />
+              <div className="w-[1px] h-4 bg-neutral-300" />
               <button
                 type="button"
                 onClick={() => onEditProfile?.(member)}
-                className="px-2.5 py-1 rounded-lg hover:bg-slate-100 text-[#17233C] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg hover:bg-neutral-100 text-black font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                 title="Edit Member Profile"
               >
-                <Pencil className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span className="text-[#17233C]">Edit</span>
+                <Pencil className="w-3.5 h-3.5 text-neutral-800" />
+                <span className="text-black">Edit</span>
               </button>
             </>
           )}
-          <div className="w-[1px] h-3.5 bg-slate-300" />
+          <div className="w-[1px] h-4 bg-neutral-300" />
           <button
             type="button"
             onClick={() => onExploreKinship?.(member)}
-            className="px-2.5 py-1 rounded-lg hover:bg-slate-100 text-[#17233C] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="px-2.5 py-1 rounded-lg hover:bg-neutral-100 text-black font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
             title="Calculate Kinship"
           >
-            <GitFork className="w-3.5 h-3.5 text-[#2563EB]" />
-            <span className="text-[#17233C]">Kinship</span>
+            <GitFork className="w-3.5 h-3.5 text-neutral-800" />
+            <span className="text-black">Kinship</span>
           </button>
         </div>
       )}
 
       {/* Card Header: Generation Indicator (Top-Left) + Branch & Status Badges */}
-      <div className="flex items-center justify-between gap-1 mb-1.5 pt-0.5">
+      <div className="flex items-center justify-between gap-2 pb-1">
         {/* Left top corner: Gen label (Gen 1, Gen 2, etc.) & Optional Branch - keep ONLY for member node, remove for spouse */}
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-1">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           {!isSecondarySpouse && (
             <button
               type="button"
@@ -590,7 +585,7 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                 }
               }}
               title={`Generation ${member.generation || 1}: Click to filter or inspect Generation ${member.generation || 1} members`}
-              className="px-2 py-0.5 rounded-md bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#17233C] border border-[#B8D4FF] hover:border-[#2563EB] text-[10px] font-bold tracking-tight uppercase shrink-0 shadow-2xs transition-all cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-neutral-100 hover:bg-black text-black hover:text-white border border-neutral-300 hover:border-black text-[13px] font-bold tracking-tight uppercase shrink-0 transition-colors cursor-pointer whitespace-nowrap leading-tight"
             >
               {isRootNode ? `Gen ${member.generation || 1} • Root` : `Gen ${member.generation || 1}`}
             </button>
@@ -598,16 +593,16 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
           {isUserSelfNode && (
             <span
               data-testid={`node-self-badge-${member.id}`}
-              className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-bold tracking-tight shrink-0 shadow-2xs"
+              className="px-1.5 py-0.5 rounded-md bg-neutral-900 text-white text-[12.5px] font-semibold tracking-tight shrink-0 whitespace-nowrap leading-tight"
               title="Matched authenticated account: You can edit your profile"
             >
               You
             </span>
           )}
           {hasCustomBranch && (
-            <div className="flex items-center gap-1 min-w-0 truncate" data-testid={`node-branch-badge-${member.id}`}>
+            <div className="flex items-center gap-1.5 min-w-0 truncate" data-testid={`node-branch-badge-${member.id}`}>
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${branchConfig.dot}`} />
-              <span className="text-[10.5px] font-semibold text-[#17233C]/80 truncate">
+              <span className="text-[13.5px] font-medium text-neutral-700 truncate">
                 {member.branchName}
               </span>
             </div>
@@ -633,33 +628,33 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
             aria-label={`Life status for ${fullName}. Currently ${isDeceased ? 'RIP (Rest in Peace)' : 'Living'}`}
             data-status={isDeceased ? 'RIP' : 'Living'}
             data-testid={`life-status-indicator-${member.id}`}
-            className={`w-[21px] h-[21px] inline-flex items-center justify-center rounded-full transition-colors select-none shrink-0 ${
+            className={`w-[24px] h-[24px] inline-flex items-center justify-center rounded-full transition-colors select-none shrink-0 ${
               !canEdit ? 'cursor-default' : 'cursor-pointer'
             } ${
               !isDeceased
-                ? `bg-[#DCFCE7] border border-[#86EFAC] ${canEdit ? 'hover:bg-[#BBF7D0]' : ''}`
-                : `bg-[#F1F5F9] border border-[#CBD5E1] ${canEdit ? 'hover:bg-[#E2E8F0]' : ''}`
+                ? `bg-[#ECFDF5] border border-[#6EE7B7] ${canEdit ? 'hover:bg-[#D1FAE5]' : ''}`
+                : `bg-neutral-100 border border-neutral-300 ${canEdit ? 'hover:bg-neutral-200' : ''}`
             }`}
           >
             {!isDeceased ? (
               <>
-                <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A] shrink-0" />
                 <span className="sr-only">Living</span>
               </>
             ) : (
               <>
-                <span className="w-2 h-2 rounded-full bg-[#64748B] shrink-0" />
+                <span className="w-2.5 h-2.5 rounded-full bg-neutral-500 shrink-0" />
                 <span className="sr-only" data-testid={`rip-badge-${member.id}`}>RIP</span>
               </>
             )}
           </button>
 
-          {/* Badge 2: Single / Married (Fixed-width area) */}
+          {/* Badge 2: Single / Married */}
           <span
-            className={`h-[21px] inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold transition-colors select-none shrink-0 ${
+            className={`h-[24px] inline-flex items-center justify-center px-2 py-0.5 rounded-md text-[12.5px] font-semibold transition-colors select-none shrink-0 ${
               hasSpouse
-                ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#B8D4FF]'
-                : 'bg-white/80 text-[#17233C]/80 border border-[#B8D4FF]'
+                ? 'bg-neutral-900 text-white border border-neutral-900'
+                : 'bg-white text-neutral-800 border border-neutral-300'
             }`}
           >
             <span className="whitespace-nowrap">{hasSpouse ? 'Married' : 'Single'}</span>
@@ -667,10 +662,10 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
         </div>
       </div>
 
-      {/* Member Body: Avatar + Name + Life Dates (Separated, Aligned Rows) */}
-      <div className="flex items-start gap-2.5">
+      {/* Member Body: Rectangular Rounded Portrait Photo + Name + Life Dates */}
+      <div className="flex items-start gap-3 flex-1 min-h-0 py-1">
         {hasCustomPhoto && customPhotoUrl ? (
-          <div className="relative shrink-0 w-10 h-10 mt-0.5">
+          <div className="relative shrink-0 w-[68px] h-[84px] mt-0.5">
             <button
               ref={avatarButtonRef}
               type="button"
@@ -684,7 +679,7 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                   handleTogglePhotoMenu(e);
                 }
               }}
-              className="group/avatar relative w-full h-full rounded-full cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 transition-all duration-150 hover:scale-105"
+              className="group/avatar relative w-full h-full rounded-xl cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-1 transition-all duration-150"
               title={`View photo options for ${fullName}`}
               aria-label={`View photo options for ${fullName}`}
               aria-haspopup="true"
@@ -695,16 +690,17 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                 src={customPhotoUrl}
                 gender={member.gender}
                 member={member}
-                size="sm"
-                isLiving={member.isLiving}
-                className="w-full h-full rounded-full transition-all duration-150 group-hover/avatar:ring-2 group-hover/avatar:ring-[#D4B83E] group-hover/avatar:shadow-md"
+                size="md"
+                shape="rounded"
+                showStatusDot={false}
+                className="w-full h-full rounded-xl transition-all duration-150 group-hover/avatar:ring-2 group-hover/avatar:ring-black/60 group-hover/avatar:shadow-sm"
               />
               {/* Subtle Zoom indicator on hover */}
               <span
-                className="absolute inset-0 rounded-full bg-[#0F172A]/35 opacity-0 group-hover/avatar:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white pointer-events-none"
+                className="absolute inset-0 rounded-xl bg-black/35 opacity-0 group-hover/avatar:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white pointer-events-none"
                 aria-hidden="true"
               >
-                <ZoomIn className="w-3.5 h-3.5 drop-shadow-xs" />
+                <ZoomIn className="w-4 h-4 drop-shadow-xs" />
               </span>
             </button>
 
@@ -715,7 +711,7 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
-                className={`absolute ${placementClasses[menuPlacement]} z-50 p-1 rounded-xl bg-white border border-[#B8D4FF] shadow-lg whitespace-nowrap select-none animate-in fade-in zoom-in-95 duration-150`}
+                className={`absolute ${placementClasses[menuPlacement]} z-50 p-1 rounded-xl bg-white border border-black/80 shadow-lg whitespace-nowrap select-none animate-in fade-in zoom-in-95 duration-150`}
               >
                 <button
                   type="button"
@@ -727,11 +723,11 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                       handleViewProfilePicture(e);
                     }
                   }}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#17233C] hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors cursor-pointer w-full text-left"
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[14px] font-semibold text-black hover:bg-neutral-100 transition-colors cursor-pointer w-full text-left"
                   title={`View profile picture of ${fullName}`}
                   aria-label={`View profile picture of ${fullName}`}
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <ImageIcon className="w-4 h-4 text-neutral-800 shrink-0" />
                   <span>View Profile Picture</span>
                 </button>
               </div>
@@ -743,27 +739,28 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
             src=""
             gender={member.gender}
             member={member}
-            size="sm"
-            isLiving={member.isLiving}
-            className="shrink-0 w-10 h-10 mt-0.5"
+            size="md"
+            shape="rounded"
+            showStatusDot={false}
+            className="shrink-0 w-[68px] h-[84px] mt-0.5 rounded-xl"
           />
         )}
 
         <div className="flex-1 min-w-0">
-          <h4 className="text-[13.5px] font-bold text-[#263449] truncate group-hover:text-[#D4B83E] transition-colors leading-snug">
+          <h4 className="text-[17px] font-bold text-black truncate transition-colors leading-tight">
             {fullName}
           </h4>
 
           {/* Life Dates & Member Details: DOB, Location, DOM, DOD */}
           {(dateRows.length > 0 || showLocation) && (
-            <div className="mt-0.5 text-[10px] font-medium leading-[14px] space-y-0.5 flex flex-col justify-start">
+            <div className="mt-1 text-[13.5px] font-medium leading-[18px] space-y-0.5 flex flex-col justify-start tabular-nums">
               {/* 1. DOB field */}
               {dateRows
                 .filter((r) => r.label === 'DOB')
                 .map((row, idx) => (
                   <p
                     key={`dob-${idx}`}
-                    className="truncate whitespace-nowrap text-[#263449]"
+                    className="truncate whitespace-nowrap text-neutral-800"
                     title={row.text}
                   >
                     {row.text}
@@ -774,14 +771,14 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
               {!isSecondarySpouse && location && (
                 <p
                   data-testid={`node-location-${member.id}`}
-                  className="truncate whitespace-nowrap text-[#263449]"
+                  className="truncate whitespace-nowrap text-neutral-700"
                   title={`Location: ${location}`}
                 >
                   Location: {location}
                 </p>
               )}
 
-              {/* 3. DOM & DOD fields (DOM displayed in same #263449 color as Location & DOB) */}
+              {/* 3. DOM & DOD fields */}
               {dateRows
                 .filter((r) => r.label !== 'DOB')
                 .map((row, idx) => (
@@ -790,8 +787,8 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                     data-testid={`node-${row.label.toLowerCase()}-${member.id}`}
                     className={`truncate whitespace-nowrap ${
                       row.label === 'DOD'
-                        ? 'text-[#64748B]'
-                        : 'text-[#263449]'
+                        ? 'text-neutral-500'
+                        : 'text-neutral-800'
                     }`}
                     title={row.text}
                   >
@@ -803,8 +800,8 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
 
           {/* Memories indicator: completely hidden when count is 0 */}
           {Boolean(member.memoryCount && member.memoryCount > 0) && (
-            <div className="flex items-center gap-1 text-[9.5px] text-[#17233C]/80 mt-0.5">
-              <ImageIcon className="w-2.5 h-2.5 text-[#2563EB] shrink-0" />
+            <div className="flex items-center gap-1 text-[12.5px] font-medium text-neutral-600 mt-0.5">
+              <ImageIcon className="w-3.5 h-3.5 text-neutral-700 shrink-0" />
               <span>{`${member.memoryCount} ${member.memoryCount === 1 ? 'Memory' : 'Memories'}`}</span>
             </div>
           )}
@@ -812,9 +809,9 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
       </div>
 
       {/* Card Footer: Quick Add Relative Buttons */}
-      <div className="pt-1 border-t border-[#B8D4FF]/60 flex items-center justify-between text-[11px] min-h-[30px]">
+      <div className="pt-1.5 border-t border-neutral-200 flex items-center justify-between text-[14px] min-h-[36px]">
         {canEdit && !shouldHideActions ? (
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={!hasSpouse || isSpouseDeceased}
@@ -849,10 +846,10 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                   ? `Cannot add child to ${fullName} (Spouse is deceased)`
                   : `Add Child to ${fullName}`
               }
-              className={`px-2 py-0.5 rounded font-medium text-[10.5px] transition-colors shadow-2xs select-none ${
+              className={`px-2.5 py-1 rounded-md font-semibold text-[14px] leading-tight transition-colors select-none whitespace-nowrap ${
                 hasSpouse && !isSpouseDeceased
-                  ? "bg-white hover:bg-[#EFF6FF] hover:text-[#2563EB] hover:border-[#7EA7D9] text-[#17233C] border border-[#B8D4FF] cursor-pointer"
-                  : "opacity-40 cursor-not-allowed bg-white/50 text-[#17233C]/40 border border-[#B8D4FF]/40"
+                  ? "bg-white hover:bg-black hover:text-white text-black border border-neutral-800 cursor-pointer"
+                  : "opacity-35 cursor-not-allowed bg-neutral-50 text-neutral-500 border border-neutral-300"
               }`}
             >
               + Child
@@ -883,10 +880,10 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
                   ? `Cannot add spouse to ${fullName} (Must be 18 or older)`
                   : `Add Spouse to ${fullName}`
               }
-              className={`px-2 py-0.5 rounded font-medium text-[10.5px] transition-colors shadow-2xs select-none ${
+              className={`px-2.5 py-1 rounded-md font-semibold text-[14px] leading-tight transition-colors select-none whitespace-nowrap ${
                 isSpouseDisabled
-                  ? 'opacity-50 cursor-not-allowed bg-white/50 text-[#17233C]/40 border border-[#B8D4FF]/40'
-                  : 'bg-white hover:bg-[#EFF6FF] hover:text-[#2563EB] hover:border-[#7EA7D9] text-[#17233C] border border-[#B8D4FF] cursor-pointer'
+                  ? 'opacity-35 cursor-not-allowed bg-neutral-50 text-neutral-500 border border-neutral-300'
+                  : 'bg-white hover:bg-black hover:text-white text-black border border-neutral-800 cursor-pointer'
               }`}
             >
               + Spouse
@@ -896,7 +893,7 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
           <div className="flex items-center gap-1" />
         )}
 
-        <div className="flex items-center gap-0.5 ml-auto">
+        <div className="flex items-center gap-1 ml-auto">
           {canEdit && (
             <button
               type="button"
@@ -908,9 +905,9 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
               onMouseDown={(e) => e.stopPropagation()}
               title="Edit Member Profile"
               aria-label="Edit Member Profile"
-              className="p-1 rounded text-[#17233C]/70 hover:text-[#2563EB] hover:bg-[#EFF6FF] transition-colors cursor-pointer"
+              className="p-1.5 rounded-md text-neutral-600 hover:text-black hover:bg-neutral-100 transition-colors cursor-pointer"
             >
-              <Pencil className="w-3.5 h-3.5" />
+              <Pencil className="w-4 h-4" />
             </button>
           )}
           <button
@@ -923,9 +920,9 @@ export const HeritageMemberNode: React.FC<{ data: HeritageMemberNodeData }> = Re
             onMouseDown={(e) => e.stopPropagation()}
             title="View Profile"
             aria-label="View Profile"
-            className="p-1 rounded text-[#17233C]/70 hover:text-[#2563EB] hover:bg-[#EFF6FF] transition-colors cursor-pointer"
+            className="p-1.5 rounded-md text-neutral-600 hover:text-black hover:bg-neutral-100 transition-colors cursor-pointer"
           >
-            <Eye className="w-3.5 h-3.5" />
+            <Eye className="w-4 h-4" />
           </button>
         </div>
       </div>

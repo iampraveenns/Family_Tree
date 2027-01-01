@@ -14,6 +14,8 @@ export interface MemberAvatarProps {
   statusRing?: string;
   className?: string;
   id?: string;
+  shape?: 'circle' | 'rounded';
+  showStatusDot?: boolean;
 }
 
 /**
@@ -139,6 +141,8 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
   statusRing,
   className = '',
   id,
+  shape = 'circle',
+  showStatusDot = true,
 }) => {
   const [hasError, setHasError] = useState(false);
 
@@ -178,10 +182,21 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
     '2xl': 'w-28 h-28 text-2xl font-bold',
   };
 
+  const isRoundedRect = shape === 'rounded';
+  const fallbackBg = isMale
+    ? 'bg-[#E8F1F5]'
+    : isFemale
+    ? 'bg-[#FDF0EE]'
+    : 'bg-[#EEF2EF]';
+
   return (
     <div id={id} className={`relative inline-block shrink-0 select-none ${className}`}>
       <div
-        className={`relative rounded-full overflow-hidden flex items-center justify-center border-2 border-[#D6E4FF] ring-2 ring-[#2563EB]/15 bg-[#EFF6FF] shadow-xs ${sizeClasses[size]}`}
+        className={`relative overflow-hidden flex items-center justify-center ${
+          isRoundedRect
+            ? `w-full h-full rounded-xl border border-black/15 ${effectiveSrc && !hasError ? 'bg-[#F8FAFC]' : fallbackBg}`
+            : `rounded-full border-2 border-[#D6E4FF] ring-2 ring-[#2563EB]/15 bg-[#EFF6FF] shadow-xs ${sizeClasses[size]}`
+        }`}
         style={branchColor ? { borderColor: branchColor } : undefined}
       >
         {effectiveSrc && !hasError ? (
@@ -191,7 +206,7 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
             loading="lazy"
             decoding="async"
             onError={() => setHasError(true)}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover object-top"
           />
         ) : isMale ? (
           <MaleProfileLogo className="w-full h-full object-cover" />
@@ -209,15 +224,18 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
         </span>
       )}
 
-      {/* Living / Rest In Peace status dot */}
-      {isLiving !== undefined && (size === 'md' || size === 'lg' || size === 'xl') && (
-        <span
-          className={`absolute top-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
-            isLiving ? 'bg-[#16A34A]' : 'bg-[#94A3B8]'
-          }`}
-          title={isLiving ? 'Alive' : 'Rest In Peace'}
-        />
-      )}
+      {/* Living / Rest In Peace status dot (never overlaid on rounded-rectangle tree card photos) */}
+      {showStatusDot &&
+        !isRoundedRect &&
+        isLiving !== undefined &&
+        (size === 'md' || size === 'lg' || size === 'xl') && (
+          <span
+            className={`absolute top-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+              isLiving ? 'bg-[#16A34A]' : 'bg-[#94A3B8]'
+            }`}
+            title={isLiving ? 'Alive' : 'Rest In Peace'}
+          />
+        )}
     </div>
   );
 };

@@ -2,14 +2,14 @@ import { Node, Edge, MarkerType, Position } from 'reactflow';
 import { FamilyMember, Relationship } from '../types/index.ts';
 import { resolveDynamicBranches } from './branchUtils.ts';
 
-export const NODE_WIDTH = 280;
-export const NODE_HEIGHT = 160;
-export const SPOUSE_GAP = 52;
-export const SIBLING_GAP = 52; // Equal space between nodes (matching couple gap for uniform cadence)
-export const FAMILY_GAP = 72;
-export const GENERATION_GAP = 240;
-export const CANVAS_PADDING_X = 140;
-export const CANVAS_PADDING_Y = 90;
+export const NODE_WIDTH = 340;
+export const NODE_HEIGHT = 216;
+export const SPOUSE_GAP = 64;
+export const SIBLING_GAP = 28;
+export const FAMILY_GAP = 48;
+export const GENERATION_GAP = 304; // 216 card height + 88px open vertical gap (bus splits cleanly at 44px)
+export const CANVAS_PADDING_X = 120;
+export const CANVAS_PADDING_Y = 72;
 
 export interface LayoutBoundingBox {
   minX: number;
@@ -138,11 +138,12 @@ export function calculateTreeLayout(
       targetHandle: 'left',
       type: 'straight',
       label: '⚭',
-      labelStyle: { fill: '#263449', fontWeight: 700, fontSize: 13 },
-      labelBgStyle: { fill: '#FFF8D6', stroke: '#F5E7A3', rx: 6, fillOpacity: 0.95 },
+      labelStyle: { fill: '#111827', fontWeight: 700, fontSize: 13 },
+      labelBgStyle: { fill: '#FFFFFF', stroke: '#111827', rx: 6, fillOpacity: 0.98 },
       labelBgPadding: [4, 4],
+      zIndex: 5,
       style: {
-        stroke: '#F5E7A3',
+        stroke: '#334155',
         strokeWidth: 2,
         strokeDasharray: '4 4',
       },
@@ -405,11 +406,12 @@ export function calculateTreeLayout(
         targetHandle: 'left',
         type: 'straight',
         label: '⚭',
-        labelStyle: { fill: '#263449', fontWeight: 700, fontSize: 13 },
-        labelBgStyle: { fill: '#FFF8D6', stroke: '#F5E7A3', rx: 6, fillOpacity: 0.95 },
+        labelStyle: { fill: '#111827', fontWeight: 700, fontSize: 13 },
+        labelBgStyle: { fill: '#FFFFFF', stroke: '#111827', rx: 6, fillOpacity: 0.98 },
         labelBgPadding: [4, 4],
+        zIndex: 5,
         style: {
-          stroke: '#F5E7A3',
+          stroke: '#334155',
           strokeWidth: 2,
           strokeDasharray: '4 4',
         },
@@ -1075,6 +1077,7 @@ export function calculateTreeLayout(
       id: m.id,
       type: 'heritageMember',
       position: { x: pos.x, y: pos.y },
+      zIndex: isSelected ? 30 : isHovered ? 20 : 1,
       data: {
         member: {
           ...m,
@@ -1110,6 +1113,7 @@ export function calculateTreeLayout(
       id: j.id,
       type: 'coupleJunction',
       position: { x: j.x - 12, y: j.y - 12 },
+      zIndex: 15,
       data: {
         parentAId: j.parentA.id,
         parentBId: j.parentB.id,
@@ -1160,13 +1164,14 @@ export function calculateTreeLayout(
       sourceHandle: 'right',
       targetHandle: 'left',
       type: 'straight',
+      zIndex: isConnectedToHover || isConnectedToSelected ? 8 : 5,
       style: {
         stroke: isConnectedToHover
-          ? '#2563EB'
+          ? '#000000'
           : isConnectedToSelected
-          ? '#2563EB'
-          : '#7EA7D9',
-        strokeWidth: isConnectedToHover || isConnectedToSelected ? 2.5 : 2,
+          ? '#000000'
+          : '#475569',
+        strokeWidth: isConnectedToHover || isConnectedToSelected ? 2.5 : 1.75,
         opacity: isDimmed ? 0.2 : 0.95,
       },
       animated: Boolean(isConnectedToHover || isConnectedToSelected),
@@ -1180,13 +1185,14 @@ export function calculateTreeLayout(
       sourceHandle: 'right',
       targetHandle: 'left',
       type: 'straight',
+      zIndex: isConnectedToHover || isConnectedToSelected ? 8 : 5,
       style: {
         stroke: isConnectedToHover
-          ? '#2563EB'
+          ? '#000000'
           : isConnectedToSelected
-          ? '#2563EB'
-          : '#7EA7D9',
-        strokeWidth: isConnectedToHover || isConnectedToSelected ? 2.5 : 2,
+          ? '#000000'
+          : '#475569',
+        strokeWidth: isConnectedToHover || isConnectedToSelected ? 2.5 : 1.75,
         opacity: isDimmed ? 0.2 : 0.95,
       },
       animated: Boolean(isConnectedToHover || isConnectedToSelected),
@@ -1195,7 +1201,21 @@ export function calculateTreeLayout(
     processedSpouseEdges.add(`${j.parentA.id}-${j.parentB.id}`);
     processedSpouseEdges.add(`${j.parentB.id}-${j.parentA.id}`);
 
-    // 3. Edges from Junction (bottom handle) down to each Child (top handle)
+    // 3. Edges from Junction (bottom handle) straight down below parent cards,
+    //    then split horizontally along a shared bus line in open space above the children.
+    const parentBottomY = j.y + NODE_HEIGHT / 2;
+    const childTopYs = j.childrenIds
+      .map((cid) => positions.get(cid)?.y)
+      .filter((y): y is number => typeof y === 'number');
+    const nearestChildTopY =
+      childTopYs.length > 0
+        ? Math.min(...childTopYs)
+        : parentBottomY + (GENERATION_GAP - NODE_HEIGHT);
+    const sharedBusMidY =
+      nearestChildTopY > parentBottomY
+        ? parentBottomY + (nearestChildTopY - parentBottomY) / 2
+        : parentBottomY + 32;
+
     j.childrenIds.forEach((childId) => {
       const isChildHovered = hoveredMemberId === childId;
       const isChildSelected = selectedMemberId === childId;
@@ -1211,16 +1231,21 @@ export function calculateTreeLayout(
         target: childId,
         sourceHandle: 'bottom',
         targetHandle: 'top',
-        type: 'smoothstep',
+        type: 'familyBranch',
+        zIndex: isEdgeActive ? 8 : 5,
+        data: {
+          midY: sharedBusMidY,
+          borderRadius: 10,
+        },
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isEdgeActive ? '#2563EB' : '#7EA7D9',
+          color: isEdgeActive ? '#000000' : '#475569',
           width: 12,
           height: 12,
         },
         style: {
-          stroke: isEdgeActive ? '#2563EB' : '#7EA7D9',
-          strokeWidth: isEdgeActive ? 2.5 : 2,
+          stroke: isEdgeActive ? '#000000' : '#475569',
+          strokeWidth: isEdgeActive ? 2.5 : 1.75,
           opacity: isDimmed ? 0.2 : 0.9,
         },
         animated: Boolean(isEdgeActive),
@@ -1268,22 +1293,40 @@ export function calculateTreeLayout(
           focusedNodeIds &&
           (!focusedNodeIds.has(parentId) || !focusedNodeIds.has(childId));
 
+        const parentPos = positions.get(parentId);
+        const childPos = positions.get(childId);
+        const parentBottomY = parentPos ? parentPos.y + NODE_HEIGHT : 0;
+        const childTopY = childPos
+          ? childPos.y
+          : parentBottomY + (GENERATION_GAP - NODE_HEIGHT);
+        const midY =
+          parentPos && childTopY > parentBottomY
+            ? parentBottomY + (childTopY - parentBottomY) / 2
+            : parentPos
+            ? parentBottomY + 32
+            : undefined;
+
         pushEdgeSafely({
           id: r.id,
           source: parentId,
           target: childId,
           sourceHandle: 'bottom',
           targetHandle: 'top',
-          type: 'smoothstep',
+          type: 'familyBranch',
+          zIndex: isConnectedToHover || isConnectedToSelected ? 8 : 5,
+          data: {
+            midY,
+            borderRadius: 10,
+          },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: isConnectedToHover || isConnectedToSelected ? '#2563EB' : '#7EA7D9',
+            color: isConnectedToHover || isConnectedToSelected ? '#000000' : '#475569',
             width: 12,
             height: 12,
           },
           style: {
-            stroke: isConnectedToHover || isConnectedToSelected ? '#2563EB' : '#7EA7D9',
-            strokeWidth: isConnectedToHover || isConnectedToSelected ? 2.5 : 2,
+            stroke: isConnectedToHover || isConnectedToSelected ? '#000000' : '#475569',
+            strokeWidth: isConnectedToHover || isConnectedToSelected ? 2.5 : 1.75,
             opacity: isDimmed ? 0.2 : 0.9,
           },
           animated: Boolean(isConnectedToHover || isConnectedToSelected),
@@ -1314,13 +1357,14 @@ export function calculateTreeLayout(
           targetHandle: 'left',
           label: '⚭',
           type: 'straight',
+          zIndex: isConnectedToHover || isConnectedToSelected ? 8 : 5,
           style: {
-            stroke: isConnectedToHover || isConnectedToSelected ? '#2563EB' : '#7EA7D9',
-            strokeWidth: 2,
+            stroke: isConnectedToHover || isConnectedToSelected ? '#000000' : '#475569',
+            strokeWidth: 1.75,
             strokeDasharray: '4,4',
           },
-          labelStyle: { fill: '#7EA7D9', fontWeight: 600, fontSize: 11 },
-          labelBgStyle: { fill: '#FFFFFF', rx: 4, fillOpacity: 0.95 },
+          labelStyle: { fill: '#111827', fontWeight: 600, fontSize: 12 },
+          labelBgStyle: { fill: '#FFFFFF', stroke: '#D1D5DB', rx: 4, fillOpacity: 0.98 },
         });
       }
     }

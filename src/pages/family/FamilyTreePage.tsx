@@ -61,8 +61,9 @@ import { CreateFamilyModal } from '../../components/genealogy/CreateFamilyModal.
 import { ProfilePhotoLightboxModal } from '../../components/genealogy/ProfilePhotoLightboxModal.tsx';
 import { UploadNodeMemoryModal } from '../../components/genealogy/UploadNodeMemoryModal.tsx';
 import { MemoriesSidePanel } from '../../components/genealogy/MemoriesSidePanel.tsx';
+import { FamilyBranchEdge } from '../../components/genealogy/FamilyBranchEdge.tsx';
 import { formatFamilyDisplayName } from '../../utils/mediaUtils.ts';
-import { calculateTreeLayout } from '../../utils/treeLayout.ts';
+import { calculateTreeLayout, NODE_WIDTH, NODE_HEIGHT } from '../../utils/treeLayout.ts';
 
 // Registered React Flow Custom Nodes
 const nodeTypes = {
@@ -70,6 +71,11 @@ const nodeTypes = {
   coupleJunction: CoupleJunctionNode,
   generationMarker: GenerationMarkerNode,
   starterNode: StarterMemberNode,
+};
+
+// Registered React Flow Custom Edges (explicit midY bus routing below parent cards)
+const edgeTypes = {
+  familyBranch: FamilyBranchEdge,
 };
 
 // Inner Family Tree Canvas with React Flow Controls & Navigation
@@ -1029,9 +1035,9 @@ const FamilyTreeInner: React.FC = () => {
 
       familyNodes.forEach((n) => {
         if (n.position.x < minX) minX = n.position.x;
-        if (n.position.x + 280 > maxX) maxX = n.position.x + 280;
+        if (n.position.x + NODE_WIDTH > maxX) maxX = n.position.x + NODE_WIDTH;
         if (n.position.y < minY) minY = n.position.y;
-        if (n.position.y + 160 > maxY) maxY = n.position.y + 160;
+        if (n.position.y + NODE_HEIGHT > maxY) maxY = n.position.y + NODE_HEIGHT;
       });
 
       const familyWidth = maxX - minX;
@@ -1062,8 +1068,8 @@ const FamilyTreeInner: React.FC = () => {
           Math.max(
             0.15,
             Math.min(
-              availableWidth / Math.max(familyWidth, 280),
-              availableHeight / Math.max(familyHeight, 160)
+              availableWidth / Math.max(familyWidth, NODE_WIDTH),
+              availableHeight / Math.max(familyHeight, NODE_HEIGHT)
             )
           )
         );
@@ -1185,9 +1191,9 @@ const FamilyTreeInner: React.FC = () => {
           const focusedNodes = nodes.filter((n) => focusedNodeIds.has(n.id));
           if (focusedNodes.length > 0) {
             const minX = Math.min(...focusedNodes.map((n) => n.position.x));
-            const maxX = Math.max(...focusedNodes.map((n) => n.position.x + 280));
+            const maxX = Math.max(...focusedNodes.map((n) => n.position.x + NODE_WIDTH));
             const minY = Math.min(...focusedNodes.map((n) => n.position.y));
-            const maxY = Math.max(...focusedNodes.map((n) => n.position.y + 160));
+            const maxY = Math.max(...focusedNodes.map((n) => n.position.y + NODE_HEIGHT));
 
             reactFlowInstance?.fitBounds?.(
               {
@@ -1202,9 +1208,9 @@ const FamilyTreeInner: React.FC = () => {
           }
         }
         reactFlowInstance?.setCenter?.(
-          selectedNode.position.x + 140,
-          selectedNode.position.y + 80,
-          { zoom: 1.15, duration: 650 }
+          selectedNode.position.x + NODE_WIDTH / 2,
+          selectedNode.position.y + NODE_HEIGHT / 2,
+          { zoom: 1.1, duration: 650 }
         );
       }
     }
@@ -2201,6 +2207,7 @@ const FamilyTreeInner: React.FC = () => {
             lastViewportRef.current = viewport;
           }}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           fitView
           minZoom={0.15}
           maxZoom={1.6}

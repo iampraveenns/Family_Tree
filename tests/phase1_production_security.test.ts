@@ -48,8 +48,8 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
     await database.connect();
 
     // Ensure Super Admin credential & user exist in test MongoDB
-    const superEmail = 'superadmin@familyroots.heritage';
-    const superHash = await SecurityUtils.hashPassword('MasterAdmin@2026');
+    const superEmail = 'familyroots@masterlogin.com';
+    const superHash = await SecurityUtils.hashPassword('FamilyRoots@masterlogin.com');
     await superAdminCredentialRepository.upsertCredentials(superEmail, superHash);
 
     let superUser = await User.findOne({ role: Role.SUPER_ADMIN });
@@ -351,15 +351,49 @@ describe('Phase 1: Production Security Fixes Verification Suite', () => {
       expect(devConfig.JWT_SECRET).not.toBe('familyroots_jwt_development_secret_change_in_prod');
     });
 
-    it('rejects legacy hardcoded fallback passwords for Master Admin, Customer Admin, and Viewer', async () => {
-      const badMasterAttempts = ['SuperAdmin#2026', 'MasterAdmin#2026', 'wrongpass'];
+    it('rejects legacy hardcoded fallback passwords and legacy emails/aliases for Master Admin, Customer Admin, and Viewer', async () => {
+      const badMasterAttempts = [
+        'SuperAdmin#2026',
+        'MasterAdmin#2026',
+        'MasterAdmin@2026',
+        'masterlogin@2026',
+        'wrongpass',
+      ];
       for (const pwd of badMasterAttempts) {
         const res = await request(app)
           .post('/api/access/masteradmin')
-          .send({ email: 'superadmin@familyroots.heritage', password: pwd });
+          .send({ email: 'familyroots@masterlogin.com', password: pwd });
         expect(res.status).toBe(401);
         expect(JSON.stringify(res.body)).not.toContain('MasterAdmin@2026');
+        expect(JSON.stringify(res.body)).not.toContain('masterlogin@2026');
       }
+
+      const legacyMasterEmails = [
+        'superadmin@familyroots.heritage',
+        'superadmin',
+        'masteradmin@familyroots.heritage',
+        'masteradmin',
+        'master',
+      ];
+      for (const legacyEmail of legacyMasterEmails) {
+        const res = await request(app)
+          .post('/api/access/masteradmin')
+          .send({ email: legacyEmail, password: 'FamilyRoots@masterlogin.com' });
+        expect(res.status).toBe(401);
+      }
+
+      // Valid single Master Admin account works case-insensitively on /api/access/masteradmin and /api/auth/login
+      const validMasterRes = await request(app)
+        .post('/api/access/masteradmin')
+        .send({ email: 'FamilyRoots@masterlogin.com', password: 'FamilyRoots@masterlogin.com' });
+      expect(validMasterRes.status).toBe(200);
+      expect(validMasterRes.body?.data?.user?.role).toBe(Role.SUPER_ADMIN);
+
+      const validLoginRes = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'FamilyRoots@masterlogin.com', password: 'FamilyRoots@masterlogin.com' });
+      expect(validLoginRes.status).toBe(200);
+      expect(validLoginRes.body?.data?.user?.role).toBe(Role.SUPER_ADMIN);
 
       const badAdminRes = await request(app).post('/api/auth/login').send({
         email: TEST_ADMIN_CODE,

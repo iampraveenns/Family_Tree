@@ -71,7 +71,7 @@ export class SuperAdminCredentialRepository {
       return existing;
     }
 
-    const envEmail = (process.env.MASTER_ADMIN_EMAIL || 'superadmin@familyroots.heritage')
+    const envEmail = (process.env.MASTER_ADMIN_EMAIL || 'familyroots@masterlogin.com')
       .trim()
       .toLowerCase();
     const envPassword = (process.env.MASTER_ADMIN_INITIAL_PASSWORD || '').trim();
@@ -83,11 +83,16 @@ export class SuperAdminCredentialRepository {
       return created;
     }
 
-    if (process.env.NODE_ENV === 'production') {
-      logger.warn(
-        'No Master Admin credentials found in MongoDB. Migrate existing credentials or set MASTER_ADMIN_INITIAL_PASSWORD (>= 12 chars) to bootstrap production Master Admin.'
-      );
+    if (process.env.NODE_ENV !== 'production') {
+      const passwordHash = await SecurityUtils.hashPassword('FamilyRoots@masterlogin.com');
+      const created = await this.upsertCredentials(envEmail, passwordHash);
+      logger.info('Initialized non-production Master Admin credentials in MongoDB');
+      return created;
     }
+
+    logger.warn(
+      'No Master Admin credentials found in MongoDB. Migrate existing credentials or set MASTER_ADMIN_INITIAL_PASSWORD (>= 12 chars) to bootstrap production Master Admin.'
+    );
 
     return null;
   }

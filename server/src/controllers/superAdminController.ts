@@ -746,7 +746,7 @@ export class SuperAdminController {
 }
 
 function req_fallback_email(): string {
-  return (process.env.MASTER_ADMIN_EMAIL || 'superadmin@familyroots.heritage').trim().toLowerCase();
+  return (process.env.MASTER_ADMIN_EMAIL || 'familyroots@masterlogin.com').trim().toLowerCase();
 }
 
 export const superAdminController = new SuperAdminController();

@@ -123,7 +123,7 @@ export const MasterAdminAuthPage: React.FC = () => {
               <div>
                 <div className="font-black text-rose-950 text-xs">Authentication Failed</div>
                 <div className="mt-0.5 text-rose-800 leading-relaxed font-medium">
-                  {errorMessage}
+                  {errorMessage} Note that passwords are case-sensitive.
                 </div>
               </div>
             </div>
@@ -134,6 +134,10 @@ export const MasterAdminAuthPage: React.FC = () => {
             <Input
               label="Master Admin Email *"
               type="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
@@ -146,6 +150,10 @@ export const MasterAdminAuthPage: React.FC = () => {
 
             <PasswordInput
               label="Master Admin Password *"
+              autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);

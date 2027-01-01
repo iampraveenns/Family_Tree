@@ -301,30 +301,25 @@ export class AuthService {
 
     // 1. Master Admin (Single Master Account stored in MongoDB SuperAdminCredential)
     const superCreds = await superAdminCredentialRepository.getCredentials();
-    const activeSuperEmail = (superCreds?.email || 'superadmin@familyroots.heritage').toLowerCase().trim();
-    const isDefaultSuperEmail = activeSuperEmail === 'superadmin@familyroots.heritage';
+    const activeSuperEmail = (
+      superCreds?.email ||
+      process.env.MASTER_ADMIN_EMAIL ||
+      'familyroots@masterlogin.com'
+    )
+      .toLowerCase()
+      .trim();
 
-    const isSuperAdminIdentifier =
-      identifier === activeSuperEmail ||
-      (isDefaultSuperEmail &&
-        (identifier === 'superadmin@familyroots.heritage' ||
-          identifier === 'superadmin' ||
-          identifier === 'masteradmin@familyroots.heritage' ||
-          identifier === 'masteradmin' ||
-          identifier === 'master'));
+    const isSuperAdminIdentifier = identifier === activeSuperEmail;
 
     if (isSuperAdminIdentifier) {
       const { User } = await import('../models/User.ts');
       let superUser =
         (await userRepository.findByEmail(activeSuperEmail)) ||
-        (await userRepository.findByEmail('superadmin@familyroots.heritage')) ||
         (await User.findOne({ role: Role.SUPER_ADMIN }));
 
       let isSuperPassValid = false;
       if (superCreds?.passwordHash) {
         isSuperPassValid = await SecurityUtils.comparePassword(cleanLoginPass, superCreds.passwordHash);
-      } else if (superUser?.passwordHash) {
-        isSuperPassValid = await SecurityUtils.comparePassword(cleanLoginPass, superUser.passwordHash);
       }
 
       if (isSuperPassValid) {
@@ -546,15 +541,7 @@ export class AuthService {
     }
 
     const activeSuperEmail = superCreds.email.trim().toLowerCase();
-    const isDefaultSuperEmail = activeSuperEmail === 'superadmin@familyroots.heritage';
-
-    const isEmailMatch =
-      rawEmail === activeSuperEmail ||
-      (isDefaultSuperEmail &&
-        (rawEmail === 'superadmin' ||
-          rawEmail === 'masteradmin@familyroots.heritage' ||
-          rawEmail === 'masteradmin' ||
-          rawEmail === 'master'));
+    const isEmailMatch = rawEmail === activeSuperEmail;
 
     if (!isEmailMatch) {
       await auditService.log(
@@ -596,8 +583,7 @@ export class AuthService {
     const { User } = await import('../models/User.ts');
     let superUser =
       (await userRepository.findByEmail(activeSuperEmail)) ||
-      (await User.findOne({ role: Role.SUPER_ADMIN })) ||
-      (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+      (await User.findOne({ role: Role.SUPER_ADMIN }));
 
     if (!superUser) {
       try {
@@ -811,10 +797,13 @@ export class AuthService {
     let defaultPass = 'FamilyRoots#2026';
 
     if (isSuperAdmin) {
-      email = 'superadmin@familyroots.heritage';
+      email = (process.env.MASTER_ADMIN_EMAIL || 'familyroots@masterlogin.com').trim().toLowerCase();
       displayName = 'Platform Master Admin';
       avatar = 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150';
-      defaultPass = 'MasterAdmin@2026';
+      defaultPass = (
+        process.env.MASTER_ADMIN_INITIAL_PASSWORD ||
+        (process.env.NODE_ENV !== 'production' ? 'FamilyRoots@masterlogin.com' : '')
+      ).trim();
     } else if (isViewer) {
       email = 'viewer@familyroots.heritage';
       displayName = 'Aarav Pattara (Viewer)';
@@ -901,16 +890,99 @@ export class AuthService {
       let superCreds = await superAdminCredentialRepository.getCredentials();
       let superUser =
         (superCreds ? await userRepository.findByEmail(superCreds.email) : null) ||
-        (await User.findOne({ role: Role.SUPER_ADMIN })) ||
-        (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+        (await User.findOne({ role: Role.SUPER_ADMIN }));
 
       if (!isProduction) {
-        // 1. Ensure dev Master Admin exists only when no SuperAdminCredential is present yet
+        // 1. One-time idempotent reset to enforce the single canonical Master Admin account
+        const { SuperAdminCredential, SUPER_ADMIN_SINGLETON_KEY } = await import(
+          '../models/SuperAdminCredential.ts'
+        );
+        const { AuditLog } = await import('../models/AuditLog.ts');
+        const syncMarkerId = 'MASTER_ADMIN_SINGLE_ACCOUNT_SYNC_V2';
+        const canonicalEmail = 'familyroots@masterlogin.com';
+        const hasSynced = await AuditLog.exists({
+          entityType: 'SuperAdminCredential',
+          entityId: syncMarkerId,
+        });
+
+        if (!hasSynced) {
+          const freshHash = await SecurityUtils.hashPassword('FamilyRoots@masterlogin.com');
+
+          // Remove any stray/duplicate credential documents
+          await SuperAdminCredential.deleteMany({
+            singletonKey: { $ne: SUPER_ADMIN_SINGLETON_KEY },
+          });
+          superCreds = await superAdminCredentialRepository.upsertCredentials(
+            canonicalEmail,
+            freshHash
+          );
+
+          // Deduplicate and synchronize User documents with SUPER_ADMIN role
+          const allSuperUsers = await User.find({ role: Role.SUPER_ADMIN }).sort({ createdAt: 1 });
+          let keptUser =
+            allSuperUsers.find((u) => u.email.toLowerCase().trim() === canonicalEmail) ||
+            allSuperUsers[0] ||
+            null;
+
+          if (!keptUser) {
+            keptUser = await User.create({
+              email: canonicalEmail,
+              passwordHash: freshHash,
+              displayName: 'Platform Master Admin',
+              role: Role.SUPER_ADMIN,
+              status: UserStatus.ACTIVE,
+            });
+          } else {
+            const conflictingUser = await User.findOne({
+              email: canonicalEmail,
+              _id: { $ne: keptUser._id },
+            });
+            if (conflictingUser) {
+              await refreshTokenRepository.revokeAllForUser(conflictingUser._id);
+              await User.deleteOne({ _id: conflictingUser._id });
+            }
+            keptUser.email = canonicalEmail;
+            keptUser.passwordHash = freshHash;
+            keptUser.role = Role.SUPER_ADMIN;
+            keptUser.status = UserStatus.ACTIVE;
+            await keptUser.save();
+            await refreshTokenRepository.revokeAllForUser(keptUser._id);
+          }
+
+          const duplicateSuperIds = allSuperUsers
+            .filter((u) => !u._id.equals(keptUser!._id))
+            .map((u) => u._id);
+
+          if (duplicateSuperIds.length > 0) {
+            for (const dupId of duplicateSuperIds) {
+              await refreshTokenRepository.revokeAllForUser(dupId);
+            }
+            await User.deleteMany({ _id: { $in: duplicateSuperIds } });
+          }
+
+          superUser = keptUser;
+
+          await AuditLog.create({
+            actorUserId: 'system',
+            action: AuditAction.ROLE_CHANGED,
+            entityType: 'SuperAdminCredential',
+            entityId: syncMarkerId,
+            metadata: {
+              email: canonicalEmail,
+              duplicatesRemoved: duplicateSuperIds.length,
+            },
+          });
+
+          logger.info(
+            { duplicatesRemoved: duplicateSuperIds.length },
+            'Synchronized single canonical Master Admin account in MongoDB'
+          );
+        }
+
+        // Ensure dev Master Admin exists only when no SuperAdminCredential is present yet
         if (!superCreds) {
           await this.ensureDemoUser(Role.SUPER_ADMIN);
-          superUser =
-            (await User.findOne({ role: Role.SUPER_ADMIN })) ||
-            (await userRepository.findByEmail('superadmin@familyroots.heritage'));
+          superUser = await User.findOne({ role: Role.SUPER_ADMIN });
           if (superUser?.passwordHash) {
             superCreds = await superAdminCredentialRepository.upsertCredentials(
               superUser.email,
@@ -1100,9 +1172,7 @@ export class AuthService {
 
       await superAdminCredentialRepository.upsertCredentials(newEmail, passwordHash, { session });
 
-      let superUser =
-        (await User.findOne({ role: Role.SUPER_ADMIN }).session(session || null).exec()) ||
-        (await User.findOne({ email: 'superadmin@familyroots.heritage' }).session(session || null).exec());
+      let superUser = await User.findOne({ role: Role.SUPER_ADMIN }).session(session || null).exec();
 
       if (superUser) {
         superUser.email = newEmail;

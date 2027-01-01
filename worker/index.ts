@@ -26,6 +26,8 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   /** Primary allowed browser origin (matches Express backend CLIENT_URL). */
   CLIENT_URL?: string;
+  /** Optional Master Admin email override (defaults to familyroots@masterlogin.com). */
+  MASTER_ADMIN_EMAIL?: string;
   /** Runtime environment label ("production" | "development" | "test"). */
   NODE_ENV?: string;
 }
@@ -1021,16 +1023,14 @@ async function handleDirectLogin(request: Request, env: Env, masterOnly = false)
 
   // 1. Master Admin (stored in MongoDB super_admin_credentials)
   const superCreds = await models.SuperAdminCredential.findOne({ singletonKey: 'MASTER_ADMIN' });
-  const activeSuperEmail = (superCreds?.email || 'superadmin@familyroots.heritage').toLowerCase().trim();
-  const isDefaultSuperEmail = activeSuperEmail === 'superadmin@familyroots.heritage';
-  const isSuperAdminIdentifier =
-    identifier === activeSuperEmail ||
-    (isDefaultSuperEmail &&
-      (identifier === 'superadmin@familyroots.heritage' ||
-        identifier === 'superadmin' ||
-        identifier === 'masteradmin@familyroots.heritage' ||
-        identifier === 'masteradmin' ||
-        identifier === 'master'));
+  const activeSuperEmail = (
+    superCreds?.email ||
+    env.MASTER_ADMIN_EMAIL ||
+    'familyroots@masterlogin.com'
+  )
+    .toLowerCase()
+    .trim();
+  const isSuperAdminIdentifier = identifier === activeSuperEmail;
 
   if (masterOnly || isSuperAdminIdentifier) {
     if (!isSuperAdminIdentifier || !superCreds?.passwordHash) {
